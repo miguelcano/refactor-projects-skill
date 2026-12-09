@@ -12,3 +12,5 @@ npm start
 A aplicação sobe em `http://localhost:3000`. O banco SQLite é em memória e já carrega seeds automaticamente no boot.
 
 Exemplos de requisições estão em `api.http`.
+
+Configuração via variáveis de ambiente (`PORT`, `DATABASE_PATH`, `PAYMENT_GATEWAY_KEY`), documentadas em `.env.example`.

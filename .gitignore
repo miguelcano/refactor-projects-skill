@@ -12,3 +12,5 @@ venv/
 instance/
 
 .idea/
+# Claude Code (estado local)
+.claude/scheduled_tasks.lock
