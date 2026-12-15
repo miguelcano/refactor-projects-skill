@@ -1,6 +1,8 @@
+"""Operações administrativas (rotas protegidas pelo guard de token)."""
 import logging
+import sqlite3
 
-from src.errors import ValidationError
+from src.errors import AppError, ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -13,10 +15,14 @@ class AdminController:
         self.admin.resetar()
         logger.warning("Banco de dados resetado via /admin/reset-db")
 
-    def consultar(self, dados):
-        sql = (dados or {}).get("sql", "") if isinstance(dados, dict) else ""
-        if not sql or not isinstance(sql, str):
+    def executar_query(self, dados):
+        sql = dados.get("sql", "") if isinstance(dados, dict) else ""
+        if not isinstance(sql, str) or not sql.strip():
             raise ValidationError("Query não informada")
         if not sql.strip().upper().startswith("SELECT"):
             raise ValidationError("Apenas consultas SELECT são permitidas")
-        return self.admin.consultar_somente_leitura(sql)
+        try:
+            return self.admin.consultar_somente_leitura(sql)
+        except sqlite3.Error:
+            logger.exception("Falha ao executar query administrativa")
+            raise AppError("Erro ao executar a query", status_code=500)

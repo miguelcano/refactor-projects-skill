@@ -1,4 +1,4 @@
-"""Tratamento de erros centralizado: mesmo formato JSON que a API já usava."""
+"""Error handler central: erros de domínio no formato {"erro": ...}; detalhes internos só no log."""
 import logging
 
 from flask import jsonify
@@ -8,20 +8,18 @@ from src.errors import AppError
 
 logger = logging.getLogger(__name__)
 
-MENSAGEM_ERRO_INTERNO = "Erro interno do servidor"
-
 
 def register_error_handlers(app):
     @app.errorhandler(AppError)
     def handle_app_error(err):
-        corpo = {"erro": err.message}
-        if err.include_sucesso:
-            corpo["sucesso"] = False
-        return jsonify(corpo), err.status_code
+        body = {"erro": err.message}
+        if err.with_sucesso:
+            body["sucesso"] = False
+        return jsonify(body), err.status_code
 
     @app.errorhandler(Exception)
     def handle_unexpected(err):
         if isinstance(err, HTTPException):
-            return err  # 404/405 de rota inexistente seguem o comportamento padrão do Flask
+            return err
         logger.exception("Erro não tratado")
-        return jsonify({"erro": MENSAGEM_ERRO_INTERNO}), 500
+        return jsonify({"erro": "Erro interno do servidor"}), 500

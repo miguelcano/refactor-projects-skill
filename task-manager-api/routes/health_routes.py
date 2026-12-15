@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from flask import Blueprint
+from flask import Blueprint, jsonify
 
 API_NAME = 'Task Manager API'
 API_VERSION = '1.0'
@@ -9,12 +9,12 @@ API_VERSION = '1.0'
 def create_health_blueprint():
     bp = Blueprint('health', __name__)
 
-    @bp.get('/health')
+    @bp.route('/health', methods=['GET'])
     def health():
-        return {'status': 'ok', 'timestamp': str(datetime.now())}
+        return jsonify({'status': 'ok', 'timestamp': str(datetime.now())})
 
-    @bp.get('/')
+    @bp.route('/', methods=['GET'])
     def index():
-        return {'message': API_NAME, 'version': API_VERSION}
+        return jsonify({'message': API_NAME, 'version': API_VERSION})
 
     return bp

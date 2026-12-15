@@ -11,7 +11,7 @@ Skill para **Claude Code** que analisa, audita e refatora projetos backend legad
 │       ├── SKILL.md
 │       └── references/
 │           ├── project-analysis.md       # heurísticas da Fase 1
-│           ├── anti-patterns-catalog.md  # catálogo (23 anti-patterns) da Fase 2
+│           ├── anti-patterns-catalog.md  # catálogo (24 anti-patterns) da Fase 2
 │           ├── report-template.md        # formato do relatório
 │           ├── mvc-guidelines.md         # arquitetura-alvo
 │           └── refactoring-playbook.md   # 12 padrões de transformação antes/depois
@@ -111,21 +111,22 @@ Já tem `models/`, `routes/`, `services/` e `utils/`, mas as rotas concentram re
   | Área exigida | Arquivo | Conteúdo |
   |---|---|---|
   | Análise de projeto | `project-analysis.md` | Tabelas manifesto → linguagem/framework, sinais de banco/ORM, como achar entry point e endpoints, e a classificação do projeto em **3 perfis** (monolito / camadas parciais / MVC adequado), que decide a estratégia da Fase 3 |
-  | Catálogo de anti-patterns | `anti-patterns-catalog.md` | 23 anti-patterns (6 CRITICAL, 5 HIGH, 7 MEDIUM, 5 LOW), cada um com sinais, comandos `grep` de detecção e o padrão do playbook que o corrige. Inclui uma tabela de **APIs deprecated** por stack com o equivalente moderno |
+  | Catálogo de anti-patterns | `anti-patterns-catalog.md` | 24 anti-patterns (6 CRITICAL, 6 HIGH, 7 MEDIUM, 5 LOW), cada um com sinais, comandos `grep` de detecção e o padrão do playbook que o corrige. Inclui uma tabela de **APIs deprecated** por stack com o equivalente moderno |
   | Template de relatório | `report-template.md` | Estrutura fixa, regras de ordenação e IDs, evidência obrigatória e um exemplo de finding bem escrito |
   | Guidelines de arquitetura | `mvc-guidelines.md` | Responsabilidades (pode / não pode) de cada camada, regra de dependência, estrutura-alvo para Flask e Express, estratégia para projetos parcialmente organizados, error handling e config |
   | Playbook de refatoração | `refactoring-playbook.md` | **12 padrões** (PB-01…PB-12) com código antes/depois em Python e JS, mapeados para os anti-patterns, e a ordem recomendada de aplicação |
 
 - **Pausa obrigatória.** A Fase 2 termina com `Phase 2 complete. Proceed with refactoring (Phase 3)? [y/n]` e encerra o turno. As Fases 1 e 2 são somente leitura. O relatório só é salvo depois da confirmação (passo 3.0).
 - **Validação por linha de base.** Antes de editar, a Fase 3 sobe a aplicação **original** e grava status e corpo de cada endpoint. Depois da refatoração, repete as mesmas requisições e compara status codes e chaves do JSON. Qualquer diferença precisa estar listada como *mudança intencional*; senão, é tratada como bug. Por fim, roda de novo os `grep` do catálogo.
-- **Segurança × contrato.** O contrato HTTP tem prioridade. As exceções são correções de segurança: parar de devolver senha ou segredo, e proteger endpoints que executam SQL arbitrário ou apagam o banco (PB-09, `ADMIN_TOKEN`). A skill **não** inventa autenticação em endpoints existentes; ela apenas reporta a falta dela.
+- **Segurança × contrato.** O contrato HTTP tem prioridade. As exceções são correções de segurança: parar de devolver senha ou segredo e exigir autenticação nas rotas sensíveis.
+- **O que a auditoria aponta, a refatoração protege.** Findings de rota sem autenticação (AP-24) e de execução arbitrária/destrutiva (AP-04) listam cada rota numa linha `Routes:`. Na Fase 3, **toda** rota listada recebe o guard do PB-09 na própria definição da rota: header `X-Admin-Token` comparado em tempo constante com `ADMIN_TOKEN`, fechado por padrão (sem `ADMIN_TOKEN` configurado, 403; sem token ou com token errado, 401). A validação testa os quatro casos em cada rota.
 
 ### Anti-patterns do catálogo e por quê
 
 | Severidade | Anti-patterns | Motivação (vista na análise manual) |
 |---|---|---|
 | CRITICAL | AP-01 segredos hardcoded · AP-02 SQL injection · AP-03 God Class · AP-04 execução arbitrária / endpoint destrutivo · AP-05 exposição de dados sensíveis · AP-06 senha insegura | Os três projetos têm segredos no código. O P1 tem SQLi e `/admin/query`. O P2 tem `AppManager` e cartão no log. O P3 devolve hash MD5 |
-| HIGH | AP-07 regra de negócio na rota · AP-08 estado global mutável · AP-09 acoplamento sem DI · AP-10 falta de transação / órfãos · AP-11 config de execução insegura | Os três projetos misturam fluxo e HTTP e rodam `debug=True`. O P1 tem conexão global, o P2 tem `globalCache` e o P3 tem rotas com 90 linhas |
+| HIGH | AP-07 regra de negócio na rota · AP-08 estado global mutável · AP-09 acoplamento sem DI · AP-10 falta de transação / órfãos · AP-11 config de execução insegura · AP-24 rota sensível sem autenticação | Os três projetos misturam fluxo e HTTP e rodam `debug=True`. O P1 tem conexão global, o P2 tem `globalCache` e o P3 tem rotas com 90 linhas. Nenhum dos três autentica relatórios, exclusões ou a escolha de `role` |
 | MEDIUM | AP-12 N+1 · AP-13 duplicação · AP-14 validação · AP-15 erros espalhados · **AP-16 APIs deprecated** · AP-17 callback hell · AP-18 efeitos colaterais inline | Pedidos×itens no P1, relatório financeiro no P2, `utcnow`/`query.get` no P3 e callbacks aninhados no P2 |
 | LOW | AP-19 magic numbers · AP-20 nomes ruins · AP-21 código morto · AP-22 `print` como log · AP-23 condicionais aninhadas | Faixas de desconto, `u/e/p/cc`, `helpers.py` sem uso |
 
@@ -139,12 +140,14 @@ Já tem `models/`, `routes/`, `services/` e `utils/`, mas as rotas concentram re
 
 ### Desafios encontrados e como resolvi
 
-1. **Relatório inflado (iteração 1 → 2).** A regra "um finding por arquivo" gerou 57 findings no P3, 9 deles da mesma deprecation. Mudei para **um finding por anti-pattern, com uma linha `File:` por arquivo** (só divide se a severidade ou a correção forem diferentes). Na reexecução o P3 caiu para 19, o P1 de 25 para 21 e o P2 de 26 para 19.
+1. **Relatório inflado (iteração 1 → 2).** A regra "um finding por arquivo" gerou 57 findings no P3, 9 deles da mesma deprecation. Mudei para **um finding por anti-pattern, com uma linha `File:` por arquivo** (só divide se a severidade ou a correção forem diferentes). Na iteração 2, o P3 caiu para 19, o P1 de 25 para 21 e o P2 de 26 para 19. Depois da correção do item 8, os totais finais ficaram em 21 (P1), 20 (P2) e 17 (P3), como na seção C.
 2. **Evidência com template literal JS.** O agente escapava crases com `\`. O template agora manda usar code span com crases duplas.
 3. **Caminho do relatório.** Passado como argumento relativo, ele caía dentro do projeto. O `SKILL.md` agora resolve caminhos relativos a partir da raiz do repositório git.
 4. **`grep` de segredos sem resultado.** O padrão falhou por escape de aspas no shell do agente. Acrescentei as exclusões padrão e a regra "se o grep não achar mas a leitura mostrar, reporte: a leitura prevalece".
 5. **Validação sem regressões.** "A aplicação inicia" não basta. Por isso a Fase 3 grava a linha de base **antes** de editar e compara depois, o que separou as mudanças intencionais (senha removida, 500 → 400) das regressões.
 6. **Ambiente.** No zsh, `HOST` já vem com o nome da máquina, então `HOST` como variável de bind fazia o servidor escutar no lugar errado. Os projetos usam `APP_HOST`.
+7. **Globs no zsh.** Os `grep` com `--include=*.py` sem aspas falhavam com "no matches found", porque o zsh tenta expandir o glob. Todos os globs do catálogo agora estão entre aspas, e o catálogo explica o motivo.
+8. **Auditoria × refatoração desalinhadas (revisão de código).** Uma revisão apontou que os relatórios marcavam como HIGH a falta de autenticação (por exemplo, `GET /api/admin/financial-report` e `DELETE /api/users/:id` no P2, e a criação de usuário com `role` do payload no P3), mas a Fase 3 deixava essas rotas abertas: o playbook mandava proteger só endpoints destrutivos e apenas reportar os demais. A correção criou o AP-24 (separado da configuração insegura do AP-11), a linha `Routes:` obrigatória no relatório e a regra de que toda rota listada recebe o guard, fechado por padrão, com validação dos quatro casos.
 
 ---
 
@@ -155,10 +158,23 @@ Já tem `models/`, `routes/`, `services/` e `utils/`, mas as rotas concentram re
 | Projeto | Stack | Arquivos | CRITICAL | HIGH | MEDIUM | LOW | Total | Relatório |
 |---|---|---|---|---|---|---|---|---|
 | 1 — code-smells-project | Python + Flask 3.1.1 (sqlite3) | 4 (~780 linhas) | 6 | 6 | 5 | 4 | **21** | [audit-project-1.md](reports/audit-project-1.md) |
-| 2 — ecommerce-api-legacy | Node.js + Express ^4.18.2 (sqlite3) | 3 (~180 linhas) | 4 | 5 | 6 | 4 | **19** | [audit-project-2.md](reports/audit-project-2.md) |
-| 3 — task-manager-api | Python + Flask 3.0.0 (SQLAlchemy) | 15 (~1158 linhas) | 4 | 5 | 5 | 5 | **19** | [audit-project-3.md](reports/audit-project-3.md) |
+| 2 — ecommerce-api-legacy | Node.js + Express ^4.18.2 (sqlite3) | 3 (~180 linhas) | 4 | 6 | 6 | 4 | **20** | [audit-project-2.md](reports/audit-project-2.md) |
+| 3 — task-manager-api | Python + Flask 3.0.0 (SQLAlchemy) | 15 (~1158 linhas) | 3 | 3 | 5 | 6 | **17** | [audit-project-3.md](reports/audit-project-3.md) |
 
 Cobertura da análise manual: a Fase 2 reencontrou ≥ 5 dos problemas documentados na seção A em cada projeto (SQLi, `/admin/query`, senhas, God File, N+1, magic numbers no P1; segredos, cartão no log, God Class, N+1, callback hell no P2; hash exposto, MD5, rotas gordas, N+1, deprecated no P3).
+
+### Rotas protegidas (findings de rota sem autenticação)
+
+Cada finding AP-04/AP-24 lista suas rotas em linhas `Routes:` no relatório, e a Fase 3 aplicou o guard (`X-Admin-Token` × `ADMIN_TOKEN`, fechado por padrão) na definição de cada uma delas.
+
+| Projeto | Finding | Rotas protegidas | Onde está o guard |
+|---|---|---|---|
+| P1 | F-01 (AP-04, CRITICAL) | `POST /admin/reset-db`, `POST /admin/query` | `@require_admin_token` em `src/views/admin_routes.py` |
+| P1 | F-07 (AP-24, HIGH) | `GET /usuarios`, `GET /usuarios/<id>`, `GET /pedidos`, `GET /pedidos/usuario/<id>`, `PUT /pedidos/<id>/status`, `GET /relatorios/vendas`, `POST /produtos`, `PUT /produtos/<id>`, `DELETE /produtos/<id>` | `@require_admin_token` em `src/views/*_routes.py` |
+| P2 | F-05 (AP-24, HIGH) | `GET /api/admin/financial-report`, `DELETE /api/users/:id` | middleware `adminOnly` em `src/routes/reportRoutes.js:6` e `src/routes/userRoutes.js:9` |
+| P3 | F-04 (AP-24, HIGH) | `GET /users`, `GET /users/<id>`, `POST /users` (aceita `role`), `PUT /users/<id>`, `DELETE /users/<id>`, `GET /reports/summary`, `GET /reports/user/<id>`, `DELETE /categories/<id>` | `@require_admin_token` em `routes/user_routes.py`, `routes/report_routes.py` e `routes/category_routes.py` |
+
+Ficaram públicas, por decisão registrada no relatório: login, health e índice nos três projetos; no P1, a vitrine de produtos, o cadastro (que não aceita `tipo`) e a criação de pedidos; no P2, o checkout; no P3, as rotas de tasks e a leitura/criação/edição de categorias (dados compartilhados, sem campo privilegiado).
 
 ### Estrutura antes × depois
 
@@ -170,13 +186,13 @@ controllers.py                 .env.example
 models.py                      src/
 database.py                    ├── app.py                  # composition root: create_app()
                                ├── config/settings.py
-                               ├── database.py             # conexão por request, transaction(), schema/seed
+                               ├── database.py             # conexão por request, schema/seed, migração de senhas
                                ├── errors.py · validators.py
                                ├── models/      produto · usuario · pedido · admin
                                ├── controllers/ produto · usuario · pedido · relatorio · health · admin
                                ├── views/       produto · usuario · pedido · relatorio · system · admin (Blueprints)
                                ├── services/notification_service.py
-                               └── middlewares/ error_handler.py · auth.py (ADMIN_TOKEN)
+                               └── middlewares/ error_handler.py · auth.py (require_admin_token)
 ```
 
 **Projeto 2 — ecommerce-api-legacy** (God Class → MVC em `src/`)
@@ -191,7 +207,7 @@ src/utils.js                   ├── app.js                  # composition r
                                ├── controllers/ checkout · report · user
                                ├── routes/     checkout · report · user (express.Router)
                                ├── services/   logger · passwordHasher (scrypt) · paymentGateway
-                               └── middlewares/ asyncHandler · errorHandler
+                               └── middlewares/ asyncHandler · errorHandler · requireAdminToken
 ```
 
 **Projeto 3 — task-manager-api** (camadas parciais → MVC, preservando o que já existia)
@@ -200,11 +216,11 @@ ANTES                          DEPOIS
 app.py                         app.py                      # create_app() + entry point
 database.py                    .env.example · errors.py · database.py · seed.py
 seed.py                        config/settings.py          # NOVO
-models/ task·user·category     models/ task·user·category  # regras de domínio, serialização segura, agregações
+models/ task·user·category     models/ task·user·category  # regras de domínio, consultas, serialização segura
 routes/ task·user·report       controllers/ task·user·category·report   # NOVO
 services/notification_service  routes/ task·user·category·report·health # finas; categories em blueprint próprio
-utils/helpers.py (morto)       middlewares/error_handler.py              # NOVO
-                               services/ notification_service (injetado) · token_service (assinado)
+utils/helpers.py (morto)       middlewares/ error_handler.py · auth.py   # NOVO
+                               services/token_service.py (assinado)      # notification_service (morto) removido
                                utils/ validators · clock · numbers       # helpers.py removido
 ```
 
@@ -219,8 +235,9 @@ utils/helpers.py (morto)       middlewares/error_handler.py              # NOVO
 | **Fase 2** — Segue o template | ✅ | ✅ | ✅ |
 | Arquivo e linhas exatos | ✅ | ✅ | ✅ |
 | Ordenado CRITICAL → LOW | ✅ | ✅ | ✅ |
-| ≥ 5 findings | ✅ 21 | ✅ 19 | ✅ 19 |
-| APIs deprecated | ✅ nenhuma aplicável (justificado) | ✅ hash caseiro, sqlite3 só-callback | ✅ `utcnow`, `query.get`, MD5 |
+| ≥ 5 findings | ✅ 21 | ✅ 20 | ✅ 17 |
+| APIs deprecated | ✅ nenhuma aplicável (justificado) | ✅ hash caseiro, sqlite3 só-callback | ✅ `utcnow`, `query.get`, `Model.query` |
+| Rotas sem autenticação listadas (`Routes:`) | ✅ 11 | ✅ 2 | ✅ 8 |
 | Pausa antes da Fase 3 | ✅ | ✅ | ✅ |
 | **Fase 3** — Estrutura MVC | ✅ | ✅ | ✅ |
 | Config extraída (sem hardcoded) | ✅ `src/config/settings.py` | ✅ `src/config/index.js` | ✅ `config/settings.py` |
@@ -231,74 +248,60 @@ utils/helpers.py (morto)       middlewares/error_handler.py              # NOVO
 | Entry point claro | ✅ `app.py` → `create_app()` | ✅ `src/app.js` | ✅ `app.py` → `create_app()` |
 | Aplicação inicia sem erros | ✅ | ✅ | ✅ |
 | Endpoints originais respondem | ✅ 19/19 | ✅ 3/3 | ✅ 22/22 |
+| Guard nas rotas listadas (401 sem token / token errado, resposta da linha de base com token, 403 sem `ADMIN_TOKEN`) | ✅ 11/11 | ✅ 2/2 | ✅ 8/8 |
 
 ### Mudanças intencionais de comportamento (correções de segurança/validação)
 
+- **Todos:** as rotas da tabela "Rotas protegidas" exigem o header `X-Admin-Token` igual a `ADMIN_TOKEN`. Sem o header ou com token errado respondem 401; com `ADMIN_TOKEN` não definido respondem 403.
 - **P1:**
-  - `senha` saiu de `/usuarios`.
-  - `secret_key`, `db_path` e `debug` saíram de `/health`.
-  - `/admin/query` e `/admin/reset-db` exigem `X-Admin-Token` (com `ADMIN_TOKEN` não definido, respondem 403).
+  - `senha` saiu de `/usuarios`; `secret_key`, `db_path` e `debug` saíram de `/health`.
+  - `/admin/query` aceita só `SELECT`, numa conexão somente leitura.
   - O payload de SQLi no `/login` passou a responder 401.
-  - As senhas agora são hashes, e a senha do admin do seed vem de `SEED_ADMIN_PASSWORD`.
-  - Entradas inválidas respondem 400 em vez de 500.
+  - As senhas agora são hashes (scrypt); senhas em texto puro de um banco antigo são convertidas no boot.
+  - Entradas inválidas respondem 400 em vez de 500; erros 500 não expõem mais `str(e)`.
 - **P2:**
-  - O `DELETE /api/users/:id` também remove matrículas e pagamentos (a mensagem mudou).
-  - Um checkout recusado não cria mais o usuário.
+  - O `DELETE /api/users/:id` também remove matrículas e pagamentos, na mesma transação.
+  - Um checkout recusado não cria mais o usuário; checkout sem senha grava `NULL` em vez do hash de `123456`.
   - O cartão é logado mascarado.
-  - O relatório tem ordem determinística.
 - **P3:**
   - `password` saiu das respostas.
-  - O token de login agora é assinado e com expiração.
+  - O token de login agora é assinado com `SECRET_KEY`.
   - MD5 virou scrypt, com migração no login.
+  - `role` aceita só valores válidos, mesmo com o token.
   - Entradas inválidas respondem 400 em JSON em vez de 500 em HTML.
 
-### Logs das aplicações rodando após a refatoração
+### Verificação das aplicações após a refatoração
 
-**Projeto 1** — `python app.py` (porta 5000)
-```
-WARNING src.config.settings: SECRET_KEY não definida; usando chave efêmera de desenvolvimento
-INFO loja: Servidor iniciado em http://127.0.0.1:5000
- * Debug mode: off
-GET / -> 200            GET /health -> 200          GET /produtos -> 200
-GET /produtos/1 -> 200  GET /produtos/busca?q=Mouse -> 200
-GET /usuarios -> 200    GET /usuarios/1 -> 200      GET /pedidos -> 200
-GET /pedidos/usuario/2 -> 200                       GET /relatorios/vendas -> 200
-POST /login (válido) -> 200     POST /login (' OR '1'='1' --) -> 401
-POST /pedidos -> 201            POST /admin/query (sem token) -> 403
-INFO notificacoes: EMAIL: Pedido 1 criado para usuario 2
-```
+Além da validação feita pela própria skill (linha de base × resultado), subi cada aplicação de novo com o comando original e chamei rotas protegidas e públicas:
 
-**Projeto 2** — `npm start` (porta 3000)
 ```
-[WARN] PAYMENT_GATEWAY_KEY não definida; gateway de pagamento rodando em modo de desenvolvimento
-[INFO] LMS API rodando na porta 3000...
-POST /api/checkout (cartão 4…) -> 200 {"msg":"Sucesso","enrollment_id":2}
-POST /api/checkout (cartão 5…) -> 400 Pagamento recusado
-POST /api/checkout (card numérico — antes derrubava o processo) -> 400 Bad Request
-GET  /api/admin/financial-report -> 200 [{"course":"Clean Architecture","revenue":997,...},{"course":"Docker","revenue":497,...}]
-DELETE /api/users/1 -> 200 Usuário deletado, junto com suas matrículas e pagamentos.
-[INFO] Processando pagamento de 497 no cartão **** 4444 (gateway em modo desenvolvimento)
+# P1 — python app.py (ADMIN_TOKEN=t0k)
+sem header        relatorio=401 usuarios=401 pedidos=401 query=401 produtos=200
+token errado      relatorio=401 usuarios=401 pedidos=401 query=401 produtos=200
+token correto     relatorio=200 usuarios=200 pedidos=200 query=200 produtos=200
+sem ADMIN_TOKEN   relatorio=403 produtos=200
+
+# P2 — node src/app.js (ADMIN_TOKEN=t0k)
+sem header        financial-report=401 delete-user=401
+token errado      financial-report=401 delete-user=401
+token correto     financial-report=200 delete-user=200
+sem ADMIN_TOKEN   financial-report=403 delete-user=403
+
+# P3 — python seed.py && python app.py (ADMIN_TOKEN=t0k)
+sem header        POST /users (role admin)=401 PUT /users/2=401 reports/summary=401 tasks=200
+token errado      POST /users (role admin)=401 PUT /users/2=401 reports/summary=401 tasks=200
+token correto     POST /users (role admin)=201 PUT /users/2=200 reports/summary=200 tasks=200
+sem ADMIN_TOKEN   POST /users=403 tasks=200
 ```
 
-**Projeto 3** — `python seed.py && python app.py` (porta 5000)
-```
-INFO seed: Seed concluído com sucesso!  (3 usuários, 4 categorias, 10 tasks)
-GET / -> 200   GET /health -> 200   GET /tasks -> 200   GET /tasks/1 -> 200
-GET /tasks/search?q=API -> 200      GET /tasks/stats -> 200
-GET /users -> 200   GET /users/1 -> 200   GET /users/1/tasks -> 200
-GET /reports/summary -> 200   GET /reports/user/1 -> 200   GET /categories -> 200
-POST /login -> 200 {"message":"Login realizado com sucesso","token":"eyJ1c2VyX2lkIjoxfQ...","user":{... sem password}}
-POST /tasks {"priority":"alta"} -> 400 {"error":"Prioridade deve ser entre 1 e 5"}   (antes: 500 HTML)
-```
-
-Cada execução da Fase 3 também comparou a linha de base com o resultado: P1 com 37 requisições, P2 com 11 e P3 com 38. Os status codes e as chaves do JSON são iguais, exceto nas mudanças intencionais listadas acima.
+Nenhum `Traceback` nos logs. A comparação feita pela skill cobriu 28 requisições no P1, 7 no P2 e as 22 rotas do P3: status codes e chaves do JSON iguais à linha de base, exceto nas mudanças intencionais acima.
 
 ### Observações sobre stacks diferentes
 
-- **Python/Flask monolito (P1):** decomposição completa em `src/` com application factory. A maior parte do trabalho foi segurança (SQLi, senhas, endpoints admin) e transação de pedido.
-- **Node/Express (P2):** o mesmo catálogo detectou problemas que não existem nos projetos Python, como callback hell, estado de módulo e cartão no log. O playbook guiou a promisificação do `sqlite3` e o uso de `async/await` com `asyncHandler`. Nenhuma dependência nova foi necessária.
-- **Python/Flask em camadas parciais (P3):** a skill classificou o perfil como "camadas parciais" e **preservou** `models/` e `routes/` (sem mover para `src/`), introduzindo só o que faltava. Foi o projeto com mais APIs deprecated, que a skill corrigiu de forma centralizada (`utils/clock.utcnow`, `db.session.get`).
-- **Limite consciente:** nos três projetos, a falta de autenticação em endpoints existentes foi **reportada, mas não corrigida**, para não quebrar o contrato HTTP. Fica como recomendação nos relatórios.
+- **Python/Flask monolito (P1):** decomposição completa em `src/` com application factory. A maior parte do trabalho foi segurança (SQLi, senhas, endpoints admin, rotas sem autenticação) e transação de pedido.
+- **Node/Express (P2):** o mesmo catálogo detectou problemas que não existem nos projetos Python, como callback hell, estado de módulo e cartão no log. O guard virou um middleware na lista de handlers de cada rota (`router.get(path, adminOnly, handler)`), com `crypto.timingSafeEqual`. Nenhuma dependência nova foi necessária.
+- **Python/Flask em camadas parciais (P3):** a skill classificou o perfil como "camadas parciais" e **preservou** `models/` e `routes/` (sem mover para `src/`), introduzindo só o que faltava. Foi o projeto com mais APIs deprecated, corrigidas de forma centralizada (`utils/clock.utcnow`, `db.session.get`).
+- **Autenticação:** nenhum dos projetos tinha autenticação funcional, então o guard usa um token administrativo por variável de ambiente. Consequência no P1: como não há login de cliente, `GET /pedidos/usuario/<id>` e `GET /usuarios/<id>` passam a exigir o token administrativo. Um login de usuário de verdade fica como evolução fora do escopo.
 
 ---
 
@@ -329,18 +332,22 @@ O argumento é opcional e define onde o relatório é salvo, relativo à raiz do
 # Projeto 1
 cd code-smells-project
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
-SEED_ADMIN_PASSWORD=admin123 .venv/bin/python app.py      # http://127.0.0.1:5000
-curl localhost:5000/produtos ; curl localhost:5000/health
+ADMIN_TOKEN=troque-me .venv/bin/python app.py              # http://127.0.0.1:5000
+curl localhost:5000/produtos                                # pública
+curl localhost:5000/relatorios/vendas                       # 401
+curl -H "X-Admin-Token: troque-me" localhost:5000/relatorios/vendas   # 200
 
 # Projeto 2
 cd ecommerce-api-legacy
-npm install && npm start                                   # http://localhost:3000
-# requisições de exemplo em api.http
+npm install && ADMIN_TOKEN=troque-me npm start              # http://localhost:3000
+curl -H "X-Admin-Token: troque-me" localhost:3000/api/admin/financial-report
+# demais requisições de exemplo em api.http
 
 # Projeto 3
 cd task-manager-api
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python seed.py && .venv/bin/python app.py       # http://127.0.0.1:5000
-curl localhost:5000/tasks ; curl localhost:5000/reports/summary
+.venv/bin/python seed.py && ADMIN_TOKEN=troque-me .venv/bin/python app.py   # http://127.0.0.1:5000
+curl localhost:5000/tasks                                   # pública
+curl -H "X-Admin-Token: troque-me" localhost:5000/reports/summary
 ```
-As variáveis de ambiente de cada projeto estão documentadas no respectivo `.env.example`. Sem elas, os projetos sobem com defaults seguros de desenvolvimento.
+As variáveis de ambiente de cada projeto estão documentadas no respectivo `.env.example`. Sem elas, os projetos sobem com defaults de desenvolvimento, e as rotas protegidas respondem 403 até que `ADMIN_TOKEN` seja definido.

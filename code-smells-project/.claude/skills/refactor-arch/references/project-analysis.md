@@ -54,8 +54,8 @@ Deduza o domínio pelos nomes de tabelas, rotas e entidades (ex.: `produtos`, `p
 ## 6. Inventário de endpoints
 
 ```bash
-grep -rnE "@\w+\.route\(|add_url_rule\(|Blueprint\(" --include=*.py .
-grep -rnE "(app|router)\.(get|post|put|patch|delete|use)\(" --include=*.js --include=*.ts .
+grep -rnE "@\w+\.route\(|add_url_rule\(|Blueprint\(" --include='*.py' .
+grep -rnE "(app|router)\.(get|post|put|patch|delete|use)\(" --include='*.js' --include='*.ts' .
 ```
 
 Para cada rota: método, caminho completo (considere `url_prefix` de blueprints / prefixo de `app.use('/x', router)`), handler e `arquivo:linha`.

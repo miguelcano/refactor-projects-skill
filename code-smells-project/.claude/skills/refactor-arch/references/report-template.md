@@ -11,6 +11,7 @@ O relatório é impresso no terminal ao fim da Fase 2 e, após a confirmação, 
 5. `Summary` deve bater com a contagem de findings; `Total` = soma.
 6. Inclua a seção "Deprecated APIs" mesmo que vazia (escreva `None detected` e a justificativa).
 7. Nada de findings genéricos ("código ruim"): cada um é acionável e mapeado a um padrão do playbook.
+8. Findings AP-04 e AP-24 trazem, depois das linhas `File:`, uma linha `Routes:` por rota afetada: `Routes: MÉTODO /caminho (arquivo:linha)`. Essas são as rotas que a Fase 3 protege com o guard do PB-09 — liste todas, sem resumir ("rotas de admin" não serve).
 
 ## Estrutura
 
@@ -36,7 +37,16 @@ Description: <o que acontece, concretamente, neste código>
 Impact: <consequência para segurança / manutenção / desempenho>
 Recommendation: <correção proposta> (PB-xx)
 
-### F-02 [HIGH] ...
+### F-02 [HIGH] Rota sensível sem autenticação/autorização (AP-24)
+File: <caminho>:<linhas>
+Routes: GET /admin/relatorio (<arquivo>:<linha>)
+Routes: DELETE /users/:id (<arquivo>:<linha>)
+Evidence: `<trecho de código>`
+Description: <o que qualquer cliente anônimo consegue fazer>
+Impact: <consequência>
+Recommendation: Guard por token (`ADMIN_TOKEN` + header `X-Admin-Token`, fechado por padrão) em todas as rotas listadas (PB-09)
+
+### F-03 [HIGH] ...
 
 ## Deprecated APIs
 | API | Location | Modern replacement |

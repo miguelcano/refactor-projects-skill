@@ -1,16 +1,20 @@
 from flask import Blueprint, jsonify, request
 
+from src.middlewares.auth import require_admin_token
+
 
 def create_usuario_routes(controller):
     bp = Blueprint("usuarios", __name__)
 
     @bp.get("/usuarios")
+    @require_admin_token
     def listar_usuarios():
         return jsonify({"dados": controller.listar(), "sucesso": True}), 200
 
-    @bp.get("/usuarios/<int:id>")
-    def buscar_usuario(id):
-        return jsonify({"dados": controller.buscar(id), "sucesso": True}), 200
+    @bp.get("/usuarios/<int:usuario_id>")
+    @require_admin_token
+    def buscar_usuario(usuario_id):
+        return jsonify({"dados": controller.buscar_por_id(usuario_id), "sucesso": True}), 200
 
     @bp.post("/usuarios")
     def criar_usuario():

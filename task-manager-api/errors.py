@@ -1,8 +1,8 @@
-"""Erros de domínio; convertidos em JSON pelo error handler central."""
+"""Erros de domínio convertidos em respostas HTTP pelo error handler central."""
 
 
 class AppError(Exception):
-    status_code = 500
+    status_code = 400
 
     def __init__(self, message, status_code=None):
         super().__init__(message)
@@ -29,3 +29,7 @@ class NotFoundError(AppError):
 
 class ConflictError(AppError):
     status_code = 409
+
+
+class PersistenceError(AppError):
+    status_code = 500

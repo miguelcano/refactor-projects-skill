@@ -100,6 +100,14 @@ Quando o projeto já tem pastas como `models/`, `routes/`, `services/`, `utils/`
 - Erros inesperados → 500 com mensagem genérica; o detalhe vai para o log, nunca para o cliente.
 - Respostas de erro devem manter os status codes originais (400/401/403/404/409/500).
 
+### 4.1 Autenticação das rotas sensíveis
+
+- Toda rota listada em `Routes:` nos findings AP-04/AP-24 recebe o guard do PB-09 **na própria definição da rota** (decorator no Flask, middleware no array da rota no Express). Não use um `before_request`/`app.use` global com lista de caminhos: fica longe da rota e quebra em silêncio quando uma rota muda.
+- O guard compara o header `X-Admin-Token` com `ADMIN_TOKEN` (variável de ambiente) em tempo constante.
+- Fechado por padrão: `ADMIN_TOKEN` ausente → 403; header ausente ou errado → 401. As respostas usam o formato de erro da API (seção 4).
+- Se o projeto já tem autenticação funcional (sessão, JWT validado), use-a com checagem de papel em vez do token administrativo.
+- `ADMIN_TOKEN` vai para o módulo de config, o `.env.example` e o README do projeto, com o header a enviar.
+
 ## 5. Configuração
 
 - Todo segredo e todo valor dependente de ambiente vem de variável de ambiente: `SECRET_KEY`, credenciais, chaves de gateway, `DEBUG`, `PORT`, `DATABASE_URL/PATH`, `CORS_ORIGINS`.
@@ -115,6 +123,7 @@ Quando o projeto já tem pastas como `models/`, `routes/`, `services/`, `utils/`
 - [ ] Views/Routes apenas roteiam e serializam
 - [ ] Controllers concentram o fluxo da aplicação
 - [ ] Error handling centralizado
+- [ ] Guard aplicado em toda rota listada nos findings AP-04/AP-24 (401 sem token, 403 sem `ADMIN_TOKEN` configurado)
 - [ ] Entry point claro (composition root)
 - [ ] Aplicação inicia sem erros com o comando original
 - [ ] Endpoints originais respondem como na linha de base

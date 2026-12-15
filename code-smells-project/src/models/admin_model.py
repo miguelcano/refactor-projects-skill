@@ -1,30 +1,36 @@
-"""Operações administrativas sobre o banco (usadas apenas atrás do guard de admin)."""
-from src.database import transaction
+"""Operações administrativas e de diagnóstico sobre o banco."""
+from src.database import connect_read_only
 
-RESET_STATEMENTS = (
-    "DELETE FROM itens_pedido",
-    "DELETE FROM pedidos",
-    "DELETE FROM produtos",
-    "DELETE FROM usuarios",
-)
+TABELAS_RESET = ("itens_pedido", "pedidos", "produtos", "usuarios")
 
 
 class AdminModel:
-    def __init__(self, get_db):
-        self.get_db = get_db
+    def __init__(self, get_db, database_path):
+        self._get_db = get_db
+        self._database_path = database_path
+
+    def contagens(self):
+        db = self._get_db()
+        db.execute("SELECT 1")
+        row = db.execute(
+            """
+            SELECT (SELECT COUNT(*) FROM produtos) AS produtos,
+                   (SELECT COUNT(*) FROM usuarios) AS usuarios,
+                   (SELECT COUNT(*) FROM pedidos) AS pedidos
+            """
+        ).fetchone()
+        return dict(row)
 
     def resetar(self):
-        db = self.get_db()
-        with transaction(db):
-            for statement in RESET_STATEMENTS:
-                db.execute(statement)
+        db = self._get_db()
+        with db:
+            for tabela in TABELAS_RESET:  # nomes fixos, não vêm do cliente
+                db.execute(f"DELETE FROM {tabela}")
 
     def consultar_somente_leitura(self, sql):
-        """Executa uma única consulta com a conexão em modo query_only (nenhuma escrita possível)."""
-        db = self.get_db()
-        db.execute("PRAGMA query_only = ON")
+        """Executa uma única instrução numa conexão aberta em modo somente leitura."""
+        connection = connect_read_only(self._database_path)
         try:
-            rows = db.execute(sql).fetchall()
+            return [dict(row) for row in connection.execute(sql).fetchall()]
         finally:
-            db.execute("PRAGMA query_only = OFF")
-        return [dict(row) for row in rows]
+            connection.close()

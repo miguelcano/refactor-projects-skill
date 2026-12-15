@@ -2,216 +2,197 @@
 ARCHITECTURE AUDIT REPORT
 ================================
 Project: task-manager-api
-Stack:   Python + Flask 3.0.0 (SQLite via Flask-SQLAlchemy 3.1.1 / SQLAlchemy 2.x)
+Stack:   Python (versão não declarada; .venv com 3.13) + Flask 3.0.0 (SQLite via Flask-SQLAlchemy 3.1.1 / SQLAlchemy 2.x)
 Files:   15 analyzed | ~1158 lines of code
 Profile: Camadas parciais
-Date:    2026-12-09
+Date:    2026-12-15
 
 ## Summary
-CRITICAL: 4 | HIGH: 5 | MEDIUM: 5 | LOW: 5
+CRITICAL: 3 | HIGH: 3 | MEDIUM: 5 | LOW: 6
 
 ## Findings
 
-### F-01 [CRITICAL] Exposição de dados sensíveis — hash de senha na resposta (AP-05)
+### F-01 [CRITICAL] Exposição de dados sensíveis (AP-05)
 File: models/user.py:16-25
-File: routes/user_routes.py:33, 85-86, 129, 209
-Evidence: `'password': self.password,`
-Description: `User.to_dict()` serializa o campo `password` (hash MD5). Esse dicionário é devolvido em `GET /users/<id>`, `POST /users`, `PUT /users/<id>` e dentro de `user` no `POST /login`.
-Impact: Qualquer cliente obtém o hash de senha de qualquer usuário; como é MD5 sem salt (F-02), o hash é revertido por rainbow table em segundos.
-Recommendation: Remover `password` da serialização pública (`to_dict`) e nunca devolver hash/segredo em respostas (PB-10). Mudança intencional de contrato: a chave `password` deixa de aparecer.
+File: routes/user_routes.py:33, 85-86, 129, 207-211
+Evidence: `'password': self.password,` / `'token': 'fake-jwt-token-' + str(user.id)`
+Description: `User.to_dict()` inclui o hash da senha, e esse dicionário é devolvido por `GET /users/<id>`, `POST /users`, `PUT /users/<id>` e `POST /login`. O login devolve um "token" previsível (`fake-jwt-token-<id>`) que qualquer cliente consegue forjar sem credenciais.
+Impact: Qualquer cliente obtém o hash MD5 (sem salt) da senha de qualquer usuário e pode quebrá-lo offline; o token não autentica nada e pode ser montado para qualquer id.
+Recommendation: Remover `password` da serialização pública e substituir o token previsível por um token aleatório (`secrets.token_urlsafe`), mantendo a chave `token` na resposta (PB-10)
 
-### F-02 [CRITICAL] Armazenamento inseguro de senha — MD5 sem salt (AP-06)
-File: models/user.py:3, 29, 32
-File: routes/user_routes.py:64, 115
+### F-02 [CRITICAL] Armazenamento inseguro de senha (AP-06)
+File: models/user.py:3, 27-32
 Evidence: `self.password = hashlib.md5(pwd.encode()).hexdigest()`
-Description: Senhas são "hasheadas" com MD5 puro, sem salt nem custo, e a comparação é feita por igualdade de string. A política aceita senhas de apenas 4 caracteres (`len(password) < 4`).
-Impact: Hashes MD5 são quebrados trivialmente (rainbow tables / GPU); senhas iguais geram hashes iguais; combinado com F-01, todas as contas ficam comprometidas.
-Recommendation: Usar `werkzeug.security.generate_password_hash` / `check_password_hash` (scrypt/pbkdf2 com salt) e centralizar a política mínima de senha em constante (PB-10).
+Description: Senhas são gravadas como MD5 puro, sem salt, e comparadas com `==` (não constante).
+Impact: MD5 sem salt é quebrado por rainbow tables em segundos; um vazamento do banco expõe todas as senhas.
+Recommendation: `werkzeug.security.generate_password_hash` / `check_password_hash` (scrypt/pbkdf2 com salt), com verificação de compatibilidade para hashes MD5 legados já gravados (PB-10)
 
 ### F-03 [CRITICAL] Credenciais / segredos hardcoded (AP-01)
 File: app.py:11-13
 File: services/notification_service.py:7-10
 Evidence: `app.config['SECRET_KEY'] = 'super-secret-key-123'` / `self.email_password = 'senha123'`
-Description: `SECRET_KEY`, URI do banco e credenciais SMTP (host, usuário e senha do Gmail) estão fixos no código-fonte versionado.
-Impact: Quem tem acesso ao repositório tem os segredos; impossível rotacionar ou ter valores diferentes por ambiente sem alterar código.
-Recommendation: Criar módulo `config` lendo variáveis de ambiente (`python-dotenv` já está no requirements) com `.env.example` (PB-01).
+Description: `SECRET_KEY`, URI do banco e credenciais SMTP (host, porta, usuário e senha) estão fixos no código-fonte e versionados.
+Impact: Quem lê o repositório tem a chave de assinatura do Flask e a senha da conta de e-mail; não há como trocar segredos por ambiente sem editar código.
+Recommendation: Módulo `config` lendo variáveis de ambiente (`SECRET_KEY`, `DATABASE_URL`, `SMTP_*`), com `.env.example` sem valores reais (PB-01)
 
-### F-04 [CRITICAL] Token de autenticação falso e previsível (AP-05)
-File: routes/user_routes.py:207-211
-Evidence: `'token': 'fake-jwt-token-' + str(user.id)`
-Description: O login devolve um "token" que é apenas o prefixo fixo concatenado ao id do usuário; não há assinatura, expiração nem verificação em nenhuma rota.
-Impact: Qualquer pessoa forja o token de qualquer usuário (basta saber o id); dá falsa sensação de autenticação a clientes.
-Recommendation: Gerar token assinado e com expiração (ex.: `itsdangerous.URLSafeTimedSerializer` com `SECRET_KEY` da config) e validá-lo no guard de autenticação (PB-10, PB-09). Mantém a chave `token` na resposta.
+### F-04 [HIGH] Rota sensível sem autenticação/autorização (AP-24)
+File: routes/user_routes.py:10, 27, 42, 92, 134
+File: routes/report_routes.py:12, 103, 211
+Routes: GET /users (routes/user_routes.py:10)
+Routes: GET /users/<int:user_id> (routes/user_routes.py:27)
+Routes: POST /users (routes/user_routes.py:42)
+Routes: PUT /users/<int:user_id> (routes/user_routes.py:92)
+Routes: DELETE /users/<int:user_id> (routes/user_routes.py:134)
+Routes: GET /reports/summary (routes/report_routes.py:12)
+Routes: GET /reports/user/<int:user_id> (routes/report_routes.py:103)
+Routes: DELETE /categories/<int:cat_id> (routes/report_routes.py:211)
+Evidence: `role = data.get('role', 'user')` (routes/user_routes.py:52) / `user.role = data['role']` (routes/user_routes.py:122)
+Description: O projeto não tem nenhum mecanismo de autenticação (nenhum decorator, middleware ou checagem de token). Qualquer cliente anônimo pode: listar todos os usuários com e-mail e papel (`GET /users`) e ver os dados pessoais de qualquer um (`GET /users/<id>`); criar um usuário já com `role: "admin"` vindo do payload (`POST /users`); promover qualquer conta a admin, trocar e-mail/senha ou desativar outro usuário (`PUT /users/<id>`); apagar qualquer usuário junto com todas as suas tasks (`DELETE /users/<id>`); ler relatórios de produtividade de todos os usuários (`GET /reports/summary`) e o relatório individual com e-mail (`GET /reports/user/<id>`); apagar categorias compartilhadas por todas as tasks (`DELETE /categories/<id>`).
+Impact: Escalada de privilégio trivial (auto-cadastro como admin, promoção de qualquer conta), sequestro de contas via troca de senha/e-mail, exclusão em massa de dados e vazamento de dados pessoais e de produtividade.
+Recommendation: Guard por token (`ADMIN_TOKEN` + header `X-Admin-Token`, fechado por padrão) em todas as rotas listadas (PB-09). Rotas deixadas públicas de propósito: `POST /login`, `GET /health`, `GET /` (públicas por natureza); CRUD/consulta de tasks (`/tasks*`), `GET /users/<id>/tasks`, `GET /categories`, `POST /categories`, `PUT /categories/<id>` (dados colaborativos do domínio, sem dados pessoais nem campo privilegiado e sem efeito destrutivo em cascata).
 
-### F-05 [HIGH] Endpoints sem autenticação/autorização e escalonamento de privilégio (AP-11)
-File: routes/user_routes.py:42-90, 92-132, 134-151
-File: routes/report_routes.py:12-101, 103-155, 167-223
-File: routes/task_routes.py:85-238
-Evidence: `role = data.get('role', 'user')` (user_routes.py:52) / `user.role = data['role']` (user_routes.py:122)
-Description: Nenhuma rota exige autenticação. Qualquer cliente anônimo cria usuários com `role: "admin"`, promove qualquer usuário via `PUT /users/<id>`, apaga usuários (com todas as suas tasks), apaga categorias e lê relatórios de produtividade de todos os usuários.
-Impact: Escalonamento de privilégio trivial e destruição de dados sem rastreabilidade.
-Recommendation: Introduzir guard de autenticação (decorator/middleware) que valida o token de F-04 e checagem de papel (`User.is_admin`) para operações administrativas (DELETE de usuário/categoria, atribuição de `role`, relatórios) (PB-09). Aplicar de forma que o contrato atual dos clientes seja preservado (ex.: guard habilitável por config) e documentar como mudança intencional se ativado.
+### F-05 [HIGH] Regra de negócio e acesso a dados na camada de rota (AP-07)
+File: routes/task_routes.py:11-63, 85-154, 156-223, 240-271, 273-299
+File: routes/user_routes.py:42-90, 92-132, 134-151, 153-183, 185-211
+File: routes/report_routes.py:12-101, 103-155, 157-165
+Evidence: `tasks = Task.query.all()` ... `if t.due_date < datetime.utcnow():` (routes/task_routes.py:14, 31)
+Description: Os handlers fazem tudo: parse do JSON, validação, queries ORM (50 chamadas `.query.` nos arquivos de rota), cálculo de atraso, estatísticas, taxa de conclusão, serialização campo a campo e commit/rollback. `summary_report` tem 90 linhas; `create_task` 70; `update_task` 68. Não existe camada de controller/serviço.
+Impact: Regras não são reutilizáveis nem testáveis sem HTTP; qualquer mudança de regra exige editar vários handlers.
+Recommendation: Introduzir controllers com o fluxo e as regras, models com as consultas, e deixar nas rotas só o mapeamento HTTP → controller (PB-04)
 
 ### F-06 [HIGH] Configuração insegura de execução (AP-11)
-File: app.py:15, 34
-Evidence: `app.run(debug=True, host='0.0.0.0', port=5000)` / `CORS(app)`
-Description: O servidor sobe com o debugger do Werkzeug ativo e escutando em todas as interfaces; CORS libera qualquer origem sem configuração.
-Impact: O debugger interativo exposto na rede permite execução de código remoto (protegido apenas por PIN); stack traces vazam detalhes internos; qualquer site pode chamar a API a partir do navegador da vítima.
-Recommendation: Ler `DEBUG`, `HOST`, `PORT` e origens CORS da config/variáveis de ambiente com padrões seguros (`debug=False`, `127.0.0.1`) (PB-01).
+File: app.py:11, 15, 34
+Evidence: `app.run(debug=True, host='0.0.0.0', port=5000)`
+Description: O servidor sobe com o debugger do Werkzeug ativo e escutando em todas as interfaces; CORS liberado para qualquer origem; URI do banco, host e porta fixos no código.
+Impact: Com `debug=True` exposto na rede, o console do Werkzeug permite execução remota de código; CORS aberto deixa qualquer site chamar a API a partir do navegador da vítima.
+Recommendation: `DEBUG`, `APP_HOST`, `PORT`, `CORS_ORIGINS` e `DATABASE_URL` vindos do ambiente, com debug desligado e host `127.0.0.1` por padrão (PB-01)
 
-### F-07 [HIGH] Regra de negócio e acesso a dados nas rotas — Fat Routes, sem camada de controller (AP-07)
-File: routes/task_routes.py:12-63, 86-154, 157-223, 241-271, 274-299
-File: routes/report_routes.py:13-101, 104-155, 158-165
-File: routes/user_routes.py:43-90, 93-132, 135-151, 154-183
-Evidence: `def summary_report():` … `Task.query.filter_by(status='pending').count()` … `'completion_rate': round((completed / total) * 100, 2)`
-Description: Os handlers HTTP fazem tudo: parse do JSON, validação, queries ORM, regra de negócio (overdue, completion rate, estatísticas por status/prioridade, cascata de exclusão de tasks do usuário), serialização e commit. `summary_report` tem ~89 linhas; `create_task` ~69; `update_task` ~67. Não existe camada de controller/serviço e `services/` está vazio de uso. Além disso, categorias são servidas por `report_routes.py` (domínio misturado).
-Impact: Regras não testáveis sem subir HTTP; alterações de regra exigem editar várias rotas; alto acoplamento entre transporte e domínio.
-Recommendation: Criar controllers por domínio (tasks, users, categories, reports) com a lógica de aplicação; deixar as rotas apenas mapeando HTTP → controller e mover categorias para seu próprio blueprint mantendo as mesmas URLs (PB-04, PB-03).
+### F-07 [MEDIUM] Queries N+1 (AP-12)
+File: routes/task_routes.py:16, 41-57
+File: routes/user_routes.py:14-22
+File: routes/report_routes.py:15-28, 53-56, 160-163
+Evidence: `user = User.query.get(t.user_id)` (routes/task_routes.py:42) / `cat_data['task_count'] = Task.query.filter_by(category_id=c.id).count()` (routes/report_routes.py:163)
+Description: `GET /tasks` faz até 2 queries por task (usuário e categoria); `GET /users` dispara o lazy-load de `u.tasks` por usuário; o resumo faz 1 query de tasks por usuário, mais 12 `count()` separados para status e prioridade; `GET /categories` faz um `count()` por categoria.
+Impact: O número de queries cresce linearmente com o volume de dados; latência e carga no banco aumentam a cada registro.
+Recommendation: Eager loading (`joinedload`) e agregações com `GROUP BY` em métodos do model (PB-06)
 
-### F-08 [HIGH] Falta de integridade referencial — registros órfãos (AP-10)
-File: routes/report_routes.py:211-223
-File: routes/user_routes.py:140-146
-File: models/task.py:13-14, 20-21
-Evidence: `db.session.delete(cat)` (sem tratar tasks com `category_id = cat_id`)
-Description: `DELETE /categories/<id>` apaga a categoria e deixa as tasks apontando para um `category_id` inexistente (SQLite não aplica FKs por padrão e os relacionamentos não têm `cascade`/`ondelete`). Em `DELETE /users/<id>` a cascata para tasks é feita manualmente na rota, regra que deveria estar no modelo.
-Impact: Dados inconsistentes (`category_name` nulo com `category_id` preenchido, contagens erradas nos relatórios); a regra de cascata depende de cada rota lembrar de aplicá-la.
-Recommendation: Definir a política no modelo (`cascade='all, delete-orphan'` para tasks do usuário; `ondelete='SET NULL'`/desassociação explícita para categoria) e executar a exclusão dentro de uma única transação no controller (PB-11).
+### F-08 [MEDIUM] Validação de entrada ausente ou inconsistente (AP-14)
+File: routes/task_routes.py:96-100, 113, 166-169, 182, 260-264
+File: routes/user_routes.py:102-103, 114-115, 124-125
+File: routes/report_routes.py:180, 196-202
+Evidence: `if priority < 1 or priority > 5:` (routes/task_routes.py:113) / `data = request.get_json()` seguido de `if 'name' in data:` (routes/report_routes.py:196-197)
+Description: `priority` não tem o tipo checado (string → `TypeError` → 500); `title` com tipo diferente de string quebra o `len`; `?priority=abc`/`?user_id=abc` na busca geram `ValueError` → 500; `PUT /categories/<id>` não trata corpo vazio (`None` → 500); `name` aceita vazio no update de usuário e `active` aceita qualquer tipo; `color` não é validada apesar de existir `is_valid_color`. Create e update de task validam de formas diferentes (mensagens e formatos de data distintos).
+Impact: Entradas inválidas viram 500 em vez de 400, e dados inconsistentes entram no banco.
+Recommendation: Validadores centralizados reutilizados por create e update, com checagem de tipo e retorno 400 (PB-07)
 
-### F-09 [HIGH] Acoplamento forte sem injeção de dependência / sem composition root (AP-09)
-File: app.py:9-31
-File: services/notification_service.py:5-10, 15
-File: seed.py:2
-Evidence: `server = smtplib.SMTP(self.email_host, self.email_port)`
-Description: `app.py` cria a aplicação global em tempo de import, com config fixa e `db.create_all()` executado no import; `seed.py` importa `app` diretamente, herdando esses efeitos colaterais. `NotificationService` instancia o cliente SMTP com host/credenciais fixos dentro de si mesmo, sem possibilidade de injeção.
-Impact: Impossível criar uma instância da app com outra configuração (ex.: banco de teste) ou substituir o envio de e-mail por um fake em testes.
-Recommendation: Introduzir `create_app(config)` como composition root (config, db, blueprints, error handlers) mantendo `python app.py` funcional; `NotificationService` recebendo a configuração SMTP por parâmetro (PB-05).
-
-### F-10 [MEDIUM] Queries N+1 e contagens repetidas (AP-12)
-File: routes/task_routes.py:16, 41-57, 275-281
-File: routes/user_routes.py:14, 22
-File: routes/report_routes.py:15-30, 55-56, 161-163
-Evidence: `user = User.query.get(t.user_id)` / `cat = Category.query.get(t.category_id)` (dentro de `for t in tasks`)
-Description: `GET /tasks` faz 2 queries extras por task; `GET /users` carrega `u.tasks` (lazy) por usuário; `GET /reports/summary` faz uma query de tasks por usuário além de 12 `COUNT` separados e um `Task.query.all()`; `GET /categories` faz um `COUNT` por categoria; `GET /tasks/stats` faz 5 `COUNT` + `all()`.
-Impact: Número de queries cresce linearmente com os dados; latência alta em bases maiores.
-Recommendation: Usar `joinedload`/`selectinload` nos relacionamentos e agregações `GROUP BY` (`func.count`) para estatísticas (PB-06).
-
-### F-11 [MEDIUM] Código duplicado e helpers ignorados (AP-13)
-File: routes/task_routes.py:17-28, 30-39, 71-80, 110, 177, 283-287, 296
-File: routes/user_routes.py:61, 71, 106, 120, 162-180
-File: routes/report_routes.py:33-37, 67, 132-135, 151
+### F-09 [MEDIUM] Código duplicado (AP-13)
+File: routes/task_routes.py:17-28, 30-39, 71-80, 110, 177, 284-287, 296
+File: routes/user_routes.py:15-23, 61, 71, 106, 120, 162-180
+File: routes/report_routes.py:33-36, 67, 132-135, 151
 File: models/task.py:38-60
-File: utils/helpers.py:14-23, 57-116
-Evidence: `if t.due_date:` / `if t.due_date < datetime.utcnow():` / `if t.status != 'done' and t.status != 'cancelled':`
-Description: O cálculo de "overdue" é reescrito 6 vezes enquanto `Task.is_overdue()` existe e não é usado; a serialização de task é remontada campo a campo (task_routes 17-28, user_routes 162-169) em vez de `to_dict()`; a lista de status e a de roles são repetidas inline apesar de `VALID_STATUSES`/`VALID_ROLES` em `helpers.py`; a validação de create × update de task é duplicada e `process_task_data`, `validate_email`, `calculate_percentage` existem sem uso; completion rate é calculado em 3 lugares.
-Impact: Correções precisam ser replicadas em vários pontos e divergem facilmente (ex.: update não faz `strip` do título como `process_task_data`).
-Recommendation: Centralizar regras no model (`is_overdue`, `to_dict`), constantes de domínio em um único módulo e um validador de task reutilizado por create/update (PB-07).
+File: utils/helpers.py:57-110
+Evidence: `if t.status != 'done' and t.status != 'cancelled':` (repetido em 6 handlers)
+Description: A regra de "task atrasada" é reescrita inline em 6 lugares, enquanto `Task.is_overdue()` existe e não é usado; a lista de status está repetida em 4 lugares, a de roles em 3; a regex de e-mail em 3; a serialização de task é montada campo a campo em vez de usar `to_dict()`; o cálculo de `completion_rate` aparece 3 vezes ao lado de um `calculate_percentage` não usado; `process_task_data` reimplementa a validação das rotas sem ser chamado.
+Impact: Corrigir uma regra exige achar todas as cópias; as cópias já divergem (mensagens de erro diferentes entre create e update).
+Recommendation: Uma única fonte para regras (`Task.is_overdue`, constantes de domínio, validadores) e serialização via `to_dict` (PB-07)
 
-### F-12 [MEDIUM] Validação de entrada ausente ou inconsistente (AP-14)
-File: routes/task_routes.py:104, 113, 166-170, 182, 260-264
-File: routes/user_routes.py:61, 102-103, 115, 124-125
-File: routes/report_routes.py:173-180, 196-202
-Evidence: `if priority < 1 or priority > 5:` / `tasks = tasks.filter(Task.priority == int(priority))`
-Description: `priority` não tem tipo checado (string ou `null` → `TypeError` → 500); `int(priority)`/`int(user_id)` na busca estouram `ValueError` → 500; `len(data['title'])` com `null` → 500; `PUT /categories/<id>` não trata `get_json()` nulo (`'name' in None` → 500); `color` nunca é validada (existe `is_valid_color` sem uso); `PUT /users` aceita `name` vazio e `active` de qualquer tipo; regex de e-mail aceita `a@b`.
-Impact: Entradas malformadas geram 500 em vez de 400 e dados inválidos chegam ao banco.
-Recommendation: Validação centralizada por entidade (tipos, faixas, formatos) aplicada igualmente em create e update, retornando 400 com o mesmo formato de erro (PB-07).
-
-### F-13 [MEDIUM] Tratamento de erros descentralizado e `except` nu (AP-15)
-File: routes/task_routes.py:13, 62-63, 137, 151-154, 204, 221-223, 236-238
-File: routes/user_routes.py:87-90, 130-132, 149-151
-File: routes/report_routes.py:186-188, 207-209, 221-223
+### F-10 [MEDIUM] Tratamento de erros descentralizado (AP-15)
+File: routes/task_routes.py:62, 137, 151, 204, 221, 236
+File: routes/user_routes.py:87, 130, 149
+File: routes/report_routes.py:186, 207, 221
 File: utils/helpers.py:46, 49, 88
-File: services/notification_service.py:23-25
-Evidence: `except:` / `return jsonify({'error': 'Erro interno'}), 500`
-Description: Cada handler tem seu próprio `try/except` (muitos com `except:` nu, que captura até `KeyboardInterrupt`/`SystemExit`); `GET /tasks` engole qualquer exceção sem log; não há error handler global, então erros fora dos `try` (F-12) viram páginas HTML de 500 do Flask em vez de JSON.
-Impact: Falhas silenciosas, respostas de erro inconsistentes (HTML × JSON), diagnóstico difícil.
-Recommendation: Error handler centralizado (`@app.errorhandler`) com exceções de domínio (`NotFound`, `ValidationError`) mapeadas para 400/404/409 no formato `{'error': ...}`, rollback e log no handler (PB-08).
+File: services/notification_service.py:23
+Evidence: `except:` / `return jsonify({'error': 'Erro interno'}), 500` (routes/task_routes.py:62-63)
+Description: Cada handler tem seu próprio `try/except` (vários `except:` nus que engolem até `KeyboardInterrupt`), sem log do erro; não há error handler global, então erros fora desses blocos (ex.: `TypeError` de validação) devolvem a página HTML padrão do Flask.
+Impact: Falhas são silenciadas, o formato do erro varia por rota e o diagnóstico em produção fica impossível.
+Recommendation: Error handler centralizado (`errorhandler`) com exceções de domínio mapeadas para status e logging (PB-08)
 
-### F-14 [MEDIUM] Uso de APIs deprecated (AP-16)
+### F-11 [MEDIUM] Uso de APIs deprecated (AP-16)
 File: routes/task_routes.py:31, 42, 51, 67, 72, 117, 122, 158, 188, 195, 215, 227, 285
 File: routes/user_routes.py:29, 94, 136, 155, 172
 File: routes/report_routes.py:35, 42, 45, 71, 105, 133, 192, 213
 File: models/task.py:15-16, 52
-File: models/user.py:14
 File: models/category.py:11
 File: utils/helpers.py:38
 File: services/notification_service.py:35
-File: seed.py:66-67, 69-70, 74
+File: seed.py:66-74
 Evidence: `task = Task.query.get(task_id)` / `if t.due_date < datetime.utcnow():`
-Description: `Model.query.get()` é legado no SQLAlchemy 2.x (requerido por Flask-SQLAlchemy 3.1.1) e emite `LegacyAPIWarning`; `datetime.utcnow()` (chamado e usado como `default=` das colunas) é deprecated desde Python 3.12 (versão não declarada no manifesto; a `.venv` local usa 3.13). A API `Model.query.filter_by/count/all` também é a interface legada 1.x.
-Impact: Warnings em runtime hoje e quebra em versões futuras; `utcnow` gera datetimes naive.
-Recommendation: `db.session.get(Model, id)`, `db.select(...)` e `datetime.now(timezone.utc)` (mantendo o formato serializado) (PB-12).
+Description: `Model.query.get()` é legado no SQLAlchemy 2.x (LegacyAPIWarning) e `datetime.utcnow()` é deprecated desde o Python 3.12 (o `.venv` usa 3.13). Todo o acesso usa a API `Model.query` legada (1.x).
+Impact: Warnings em runtime hoje e quebra em versões futuras do SQLAlchemy/Python.
+Recommendation: `db.session.get(Model, id)`, `db.select(...)` e um helper de relógio UTC naive com `datetime.now(timezone.utc)` (PB-12)
 
-### F-15 [LOW] Imports não usados e código morto (AP-21)
+### F-12 [LOW] Imports não usados / código morto (AP-21)
 File: app.py:7
 File: routes/task_routes.py:7
 File: routes/user_routes.py:6
 File: routes/report_routes.py:7-8
-File: models/task.py:3, 38-48
+File: models/task.py:3, 38-60
 File: models/user.py:34-38
 File: utils/helpers.py:3-7, 9-116
 File: services/notification_service.py:1-48
-File: requirements.txt:4-6
-Evidence: `import os, sys, json, datetime` (só `datetime` é usado)
-Description: `os`, `sys`, `json`, `time`, `hashlib`, `math` importados sem uso; `format_date`/`calculate_percentage` importados e nunca chamados; praticamente todo `utils/helpers.py`, `Task.validate_status/validate_priority`, `User.is_admin` e todo `NotificationService` nunca são usados; `marshmallow`, `requests` e `python-dotenv` estão no requirements sem uso.
-Impact: Ruído, falsa impressão de que existem validações/serviços ativos, dependências desnecessárias.
-Recommendation: Remover imports/código morto ou reaproveitá-los nas novas camadas (constantes, validação, guard de admin) (PB-07).
+Evidence: `import json, os, sys, time` (routes/task_routes.py:7)
+Description: `os, sys, json` (app.py), `json, os, sys, time` (task_routes), `hashlib, json` (user_routes), `format_date, calculate_percentage, json` (report_routes) e `json` (models/task.py) não são usados. Em `utils/helpers.py`, nenhuma função nem constante é usada pelo resto do projeto; `Task.validate_status/validate_priority/is_overdue` e `User.is_admin` nunca são chamados; `NotificationService` nunca é instanciado.
+Impact: Ruído na leitura, falsa impressão de que há validação centralizada e superfície maior para manutenção.
+Recommendation: Remover imports mortos e passar a usar (ou remover) os helpers e o serviço (PB-07)
 
-### F-16 [LOW] `print` como mecanismo de log (AP-22)
+### F-13 [LOW] `print` como mecanismo de log (AP-22)
 File: routes/task_routes.py:149, 153, 219, 234
-File: routes/user_routes.py:83, 89
-File: utils/helpers.py:39, 41
+File: routes/user_routes.py:83, 89, 147
 File: services/notification_service.py:21, 24
-Evidence: `print(f"Erro ao criar task: {str(e)}")`
+File: utils/helpers.py:39, 41
+Evidence: `print(f"ERRO: {str(e)}")` (routes/user_routes.py:89)
 Description: Eventos e erros são registrados com `print`, sem nível, timestamp padronizado ou destino configurável.
-Impact: Logs não filtráveis nem integráveis a agregadores; erros misturados ao stdout.
-Recommendation: Usar `logging` configurado no composition root (`logger.info/exception`) (PB-08). (Os `print` de `seed.py:93-96` são saída de CLI e podem permanecer.)
+Impact: Logs não filtráveis nem coletáveis; erros se perdem no stdout.
+Recommendation: `logging` configurado no composition root (PB-08)
 
-### F-17 [LOW] Magic numbers / magic strings (AP-19)
-File: routes/task_routes.py:96, 99, 113, 167, 169, 182
-File: routes/user_routes.py:64, 115
-File: routes/report_routes.py:24-28, 45, 129, 180
-File: models/task.py:46
+### F-14 [LOW] Magic numbers / magic strings (AP-19)
+File: routes/task_routes.py:96, 99, 103-104, 113, 167, 169, 182
+File: routes/user_routes.py:52, 64, 115
+File: routes/report_routes.py:45, 129, 180
 File: app.py:34
-Evidence: `if len(title) < 3:` / `if t.priority <= 2:` / `timedelta(days=7)`
-Description: Limites de título (3/200), faixa de prioridade (1..5), senha mínima (4), janela de 7 dias, "alta prioridade" (≤ 2), cor padrão `#000000` e porta 5000 espalhados como literais, embora constantes equivalentes existam em `utils/helpers.py:110-116`.
-Impact: Regra de negócio implícita e difícil de alterar de forma consistente.
-Recommendation: Constantes nomeadas em módulo de domínio único (PB-07).
+Evidence: `if len(password) < 4:` (routes/user_routes.py:64) / `seven_days_ago = datetime.utcnow() - timedelta(days=7)` (routes/report_routes.py:45)
+Description: Limites de título (3/200), faixa de prioridade (1..5), prioridade padrão (3), tamanho mínimo de senha (4), janela de atividade (7 dias), corte de "alta prioridade" (≤ 2), cor padrão e porta aparecem como literais, embora `utils/helpers.py:110-116` defina constantes para vários deles.
+Impact: Regras de negócio espalhadas e fáceis de divergir.
+Recommendation: Constantes nomeadas em um único módulo de domínio (PB-07)
 
-### F-18 [LOW] Condicionais profundamente aninhadas / booleanos verbosos (AP-23)
-File: routes/task_routes.py:30-39, 71-80, 284-287
-File: routes/user_routes.py:171-180
-File: routes/report_routes.py:34-36, 132-135
+### F-15 [LOW] Condicionais profundamente aninhadas (AP-23)
 File: models/task.py:38-60
 File: models/user.py:34-38
+File: routes/task_routes.py:30-57
 File: utils/helpers.py:21-23, 53-55
-Evidence: `if self.role == 'admin': return True else: return False`
-Description: Cálculo de overdue em três níveis de `if` com `else: False`; métodos booleanos escritos como `if cond: return True else: return False`.
-Impact: Leitura difícil e maior chance de erro ao alterar a regra.
-Recommendation: Guard clauses / expressão booleana direta (`return self.role == 'admin'`) (PB-07).
+Evidence: `if self.due_date:` → `if self.due_date < datetime.utcnow():` → `if self.status != 'done' ...: return True else: return False`
+Description: Arrow code de 3 níveis com `else: return False` e funções booleanas no formato `if x: return True else: return False`.
+Impact: Leitura difícil e mais pontos para erro de lógica.
+Recommendation: Guard clauses e expressões booleanas diretas (PB-07)
 
-### F-19 [LOW] Nomenclatura ruim (AP-20)
-File: routes/task_routes.py:16, 51
-File: routes/user_routes.py:14
-File: routes/report_routes.py:24-28, 55, 161
+### F-16 [LOW] Nomenclatura ruim (AP-20)
+File: routes/report_routes.py:24-28
+File: routes/task_routes.py:16, 51, 122, 195
 File: models/category.py:14
-File: seed.py:78
 Evidence: `p1 = Task.query.filter_by(priority=1).count()`
-Description: Variáveis de 1–3 letras fora de laços triviais (`t`, `u`, `c`, `cat`, `d`, `td`, `p1`..`p5`) escondem a intenção.
-Impact: Legibilidade reduzida.
-Recommendation: Renomear variáveis internas para nomes descritivos, sem alterar chaves do JSON (PB-07).
+Description: Variáveis `p1..p5`, `t`, `u`, `c`, `cat`, `d` que não revelam intenção fora de laços curtos.
+Impact: Leitura mais lenta e propensa a erro.
+Recommendation: Nomes descritivos em variáveis internas, sem alterar as chaves do JSON (PB-07)
+
+### F-17 [LOW] Estado mutável acumulado em instância de serviço (AP-08)
+File: services/notification_service.py:6, 31-36
+Evidence: `self.notifications.append({`
+Description: `NotificationService` acumula notificações numa lista em memória da instância, sem limite e sem persistência.
+Impact: Se a instância for compartilhada entre requisições, a lista cresce indefinidamente e é perdida no restart; hoje é código morto (F-12).
+Recommendation: Serviço sem estado acumulado, com configuração injetada (PB-05)
 
 ## Deprecated APIs
 | API | Location | Modern replacement |
 |-----|----------|--------------------|
-| `Model.query.get(id)` (SQLAlchemy 2.x legacy) | routes/task_routes.py:42, 51, 67, 117, 122, 158, 188, 195, 227; routes/user_routes.py:29, 94, 136, 155; routes/report_routes.py:105, 192, 213 | `db.session.get(Model, id)` |
-| `Model.query.filter_by/filter/count/all` (API 1.x legada) | routes/*.py (ex.: routes/task_routes.py:14, 275-281; routes/report_routes.py:15-30) | `db.session.execute(db.select(Model).filter_by(...)).scalars()` / `db.session.scalar(db.select(func.count()))` |
-| `datetime.utcnow()` (Python ≥ 3.12) | routes/task_routes.py:31, 72, 215, 285; routes/user_routes.py:172; routes/report_routes.py:35, 42, 45, 71, 133; models/task.py:15-16, 52; models/user.py:14; models/category.py:11; utils/helpers.py:38; services/notification_service.py:35; seed.py:66-67, 69-70, 74 | `datetime.now(timezone.utc)` |
-| `hashlib.md5` para senha | models/user.py:29, 32 | `werkzeug.security.generate_password_hash` / `check_password_hash` (ver F-02) |
+| `datetime.utcnow()` | routes/task_routes.py:31, 72, 215, 285; routes/user_routes.py:172; routes/report_routes.py:35, 42, 45, 71, 133; models/task.py:15-16, 52; models/category.py:11; utils/helpers.py:38; services/notification_service.py:35; seed.py:66-74 | `datetime.now(timezone.utc)` |
+| `Model.query.get(id)` | routes/task_routes.py:42, 51, 67, 117, 122, 158, 188, 195, 227; routes/user_routes.py:29, 94, 136, 155; routes/report_routes.py:105, 192, 213 | `db.session.get(Model, id)` |
+| `Model.query.filter_by(...)` / `Model.query.all()` (API legada 1.x) | routes/task_routes.py:14, 247, 275-281; routes/user_routes.py:12, 35, 67, 109, 140, 159, 197; routes/report_routes.py:15-30, 46-53, 56, 109, 159, 163 | `db.session.execute(db.select(Model).filter_by(...)).scalars()` |
+| `hashlib.md5` para senha | models/user.py:29, 32 | `werkzeug.security.generate_password_hash` (ver F-02) |
 
 ## Architecture Overview
-- Current: Camadas parciais — `models/` contém entidades ORM (com métodos de regra não usados), mas as rotas (`routes/*.py`) concentram validação, queries, regras de negócio, serialização e tratamento de erro; `services/` e `utils/` são código morto; config hardcoded e app criada em import em `app.py`; categorias vivem no blueprint de relatórios; sem error handler global nem autenticação.
-- Target:  `config.py` (env) + `create_app()` em `app.py`; `models/` (entidades + regras de domínio como `is_overdue`/`to_dict`); `controllers/` (tasks, users, categories, reports) com validação e orquestração; `routes/` finas por domínio (mesmas URLs); `middlewares/` (error handler + guard de auth); `services/notification_service.py` com config injetada.
+- Current: Camadas parciais — `models/` só com entidades, `routes/` com Blueprints que concentram validação, queries, regras e serialização; `utils/helpers.py` e `services/notification_service.py` existem mas não são usados; configuração e segredos fixos em `app.py`; sem error handler nem autenticação.
+- Target:  `config/` (env) → `models/` (entidades + consultas) → `controllers/` (fluxo, validação, regras) → `routes/` (Blueprints finos) + `middlewares/` (error handler e guard `X-Admin-Token`), montados por `create_app()` em `app.py`.
 
 ================================
-Total: 19 findings
+Total: 17 findings
 ================================

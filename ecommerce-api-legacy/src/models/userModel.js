@@ -7,11 +7,10 @@ module.exports = (db) => ({
         return lastID;
     },
 
-    // Remove o usuário junto com suas matrículas e pagamentos, numa única transação.
-    deleteWithDependents: (id) => db.transaction(async (tx) => {
+    // Remove o usuário e os registros dependentes (pagamentos → matrículas → usuário) na mesma transação.
+    removeWithDependents: (id) => db.transaction(async (tx) => {
         await tx.run('DELETE FROM payments WHERE enrollment_id IN (SELECT id FROM enrollments WHERE user_id = ?)', [id]);
         await tx.run('DELETE FROM enrollments WHERE user_id = ?', [id]);
-        const { changes } = await tx.run('DELETE FROM users WHERE id = ?', [id]);
-        return changes > 0;
+        await tx.run('DELETE FROM users WHERE id = ?', [id]);
     }),
 });

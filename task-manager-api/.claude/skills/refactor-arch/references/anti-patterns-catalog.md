@@ -5,14 +5,14 @@
 | Severidade | Critério |
 |---|---|
 | **CRITICAL** | Falha grave de segurança ou arquitetura: expõe dados sensíveis, permite injeção/execução arbitrária, ou viola totalmente a separação de responsabilidades (God Class com DB + regras + rotas). |
-| **HIGH** | Forte violação de MVC/SOLID que dificulta manutenção e testes: regra de negócio pesada em rotas/controllers, acoplamento sem injeção de dependência, estado global mutável, falta de integridade transacional, endpoints administrativos sem proteção. |
+| **HIGH** | Forte violação de MVC/SOLID que dificulta manutenção e testes: regra de negócio pesada em rotas/controllers, acoplamento sem injeção de dependência, estado global mutável, falta de integridade transacional, rotas sensíveis sem autenticação (AP-24). |
 | **MEDIUM** | Padronização, duplicação, performance moderada: N+1, validação ausente/inconsistente, tratamento de erro espalhado, APIs deprecated, callback hell. |
 | **LOW** | Legibilidade: nomes ruins, magic numbers, imports não usados, `print`/`console.log` como log, condicionais aninhadas. |
 
 Regras de classificação:
 - Na dúvida entre dois níveis, use o **mais alto** se houver impacto de segurança; caso contrário, o mais baixo.
 - **Um finding por anti-pattern**: ocorrências do mesmo anti-pattern em vários arquivos são agrupadas em **um único finding**, com uma linha `File:` por arquivo (todas as linhas listadas). Só divida em findings separados quando a severidade ou a correção forem diferentes (ex.: senha devolvida na API × senha logada). Isso mantém o relatório legível — o número de findings deve refletir problemas distintos, não arquivos.
-- Comandos `grep`: rode-os no Bash com as aspas exatamente como escritas (padrão entre aspas duplas) e exclua `--exclude-dir={.claude,.venv,venv,node_modules,.git} --exclude=*.md --exclude=*.lock --exclude=package-lock.json`. Se um padrão não retornar nada mas a leitura do código mostrar o problema, reporte assim mesmo — a leitura prevalece.
+- Comandos `grep`: rode-os no Bash com as aspas exatamente como escritas (padrão entre aspas duplas; globs de `--include`/`--exclude` entre aspas simples — sem elas, shells como o zsh tentam expandi-los e o comando falha com "no matches found") e exclua `--exclude-dir={.claude,.venv,venv,node_modules,.git} --exclude='*.md' --exclude='*.lock' --exclude='package-lock.json'`. Se um padrão não retornar nada mas a leitura do código mostrar o problema, reporte assim mesmo — a leitura prevalece.
 - Cada finding referencia o ID do catálogo (ex.: `AP-02`) e o padrão do playbook que o corrige (ex.: `PB-02`).
 
 Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para confirmar antes de reportar (evite falsos positivos, como SQL parametrizado que só parece concatenado).
@@ -34,9 +34,9 @@ Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para 
 - **Sinais:** SQL montado com concatenação (`"... WHERE id = " + str(id)`), f-string/`%`/`.format` dentro de `execute(`, template literal `` `SELECT ... ${x}` `` em `db.run/get/all/query`.
 - **Detecção:**
   ```bash
-  grep -rnE "execute\(\s*f?['\"].*(\+|%|\{)" --include=*.py .
+  grep -rnE "execute\(\s*f?['\"].*(\+|%|\{)" --include='*.py' .
   grep -rnE "(SELECT|INSERT|UPDATE|DELETE).*['\"] *\+ *[a-zA-Z_]" .
-  grep -rnE "\.(run|get|all|query|exec)\(\s*\`[^\`]*\\$\{" --include=*.js --include=*.ts .
+  grep -rnE "\.(run|get|all|query|exec)\(\s*\`[^\`]*\\$\{" --include='*.js' --include='*.ts' .
   ```
 - **Playbook:** PB-02.
 
@@ -52,6 +52,7 @@ Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para 
   grep -rnE "execute\((query|sql|dados|data|req)|eval\(|exec\(|child_process" .
   grep -rnE "DELETE FROM [a-z_]+\"?\)?$|DROP TABLE|TRUNCATE" .
   ```
+- **Relatório:** uma linha `Routes:` por rota afetada; todas recebem o guard do PB-09 na Fase 3.
 - **Playbook:** PB-09.
 
 ### AP-05 — Exposição de dados sensíveis
@@ -86,8 +87,8 @@ Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para 
 - **Sinais:** `global x` em Python; variáveis de módulo mutáveis (`let globalCache = {}`, `let totalRevenue = 0`, `db_connection = None` + `global`); listas acumuladas em instâncias compartilhadas; `check_same_thread=False` com conexão única compartilhada entre threads.
 - **Detecção:**
   ```bash
-  grep -rnE "^\s*global |check_same_thread=False" --include=*.py .
-  grep -rnE "^(let|var) +\w+ *= *(\{|\[|0|null)" --include=*.js .
+  grep -rnE "^\s*global |check_same_thread=False" --include='*.py' .
+  grep -rnE "^(let|var) +\w+ *= *(\{|\[|0|null)" --include='*.js' .
   ```
 - **Playbook:** PB-05.
 
@@ -102,9 +103,25 @@ Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para 
 - **Playbook:** PB-11.
 
 ### AP-11 — Configuração insegura de execução
-- **Sinais:** `debug=True`/`DEBUG = True` fixos; `host='0.0.0.0'` com debug; `CORS(app)` liberando todas as origens sem configuração; banco em memória como "produção"; endpoints administrativos (`/admin/*`, relatórios financeiros, `DELETE /users`) sem autenticação.
-- **Detecção:** `grep -rnE "debug *= *True|DEBUG.*True|CORS\(app\)|0\.0\.0\.0|/admin" .`
-- **Playbook:** PB-01 (config) e PB-09 (guard).
+- **Sinais:** `debug=True`/`DEBUG = True` fixos; `host='0.0.0.0'` com debug; `CORS(app)` liberando todas as origens sem configuração; banco em memória como "produção"; porta/host fixos no código. Rotas sem autenticação **não** entram aqui: são AP-24.
+- **Detecção:** `grep -rnE "debug *= *True|DEBUG.*True|CORS\(app\)|0\.0\.0\.0|:memory:" .`
+- **Playbook:** PB-01.
+
+### AP-24 — Rota sensível sem autenticação/autorização
+- **Sinais:** rota sem nenhuma checagem de identidade (decorator, middleware ou verificação de token antes da operação) que:
+  - expõe dados administrativos, financeiros ou de outros usuários (`/admin/*`, relatórios de receita/vendas/produtividade, listagem de todos os usuários ou pedidos com dados pessoais);
+  - apaga ou altera dados de outros usuários ou do sistema (`DELETE` de usuário/categoria, `PUT` que muda papel de usuário);
+  - aceita campo privilegiado vindo do payload (`role`, `is_admin`, `admin`) na criação ou atualização de usuário.
+- **Não são AP-24:** rotas públicas por natureza (login, health check, catálogo público, cadastro que não aceita campo privilegiado) e operações do próprio recurso quando o projeto já autentica o usuário.
+- **Detecção:** inventário de rotas da Fase 1 + busca por qualquer mecanismo de autenticação; leia cada rota sensível para confirmar que nada a protege.
+  ```bash
+  grep -rnE "@\w+\.(route|get|post|put|patch|delete)\(|(app|router)\.(get|post|put|patch|delete)\(" .
+  grep -rniE "login_required|require_|auth|jwt|bearer|x-[a-z-]*token|verify_token" .
+  grep -rnE "['\"](role|is_admin|admin)['\"]" .
+  ```
+- **Relatório:** uma linha `Routes:` por rota afetada (`MÉTODO /caminho (arquivo:linha)`). A Fase 3 aplica o guard em **todas** elas.
+- **Severidade:** HIGH (CRITICAL quando a rota também executa SQL/código arbitrário ou apaga o banco — nesse caso, AP-04).
+- **Playbook:** PB-09.
 
 ---
 
@@ -132,8 +149,8 @@ Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para 
 - **Sinais:** `try/except Exception` em todo handler retornando 500; `except:` nu; erros engolidos (`(err) => { res.send(...) }` ignorando `err`); formatos de erro diferentes por rota; ausência de error handler global.
 - **Detecção:**
   ```bash
-  grep -rnE "except:|except Exception" --include=*.py .
-  grep -rnE "\(err[,)]" --include=*.js . 
+  grep -rnE "except:|except Exception" --include='*.py' .
+  grep -rnE "\(err[,)]" --include='*.js' . 
   ```
 - **Playbook:** PB-08.
 
@@ -157,8 +174,8 @@ Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para 
 
 - **Detecção:**
   ```bash
-  grep -rnE "utcnow\(|utcfromtimestamp\(|\.query\.get\(|before_first_request|JSONEncoder|hashlib\.(md5|sha1)" --include=*.py .
-  grep -rnE "new Buffer\(|url\.parse\(|createCipher\(|req\.param\(|body-parser|app\.del\(" --include=*.js .
+  grep -rnE "utcnow\(|utcfromtimestamp\(|\.query\.get\(|before_first_request|JSONEncoder|hashlib\.(md5|sha1)" --include='*.py' .
+  grep -rnE "new Buffer\(|url\.parse\(|createCipher\(|req\.param\(|body-parser|app\.del\(" --include='*.js' .
   ```
   Na Fase 2 não execute a aplicação: baseie-se no código e nas versões declaradas no manifesto (ex.: `Model.query.get` só é deprecated com SQLAlchemy ≥ 2.0; `utcnow` com Python ≥ 3.12 — se a versão do Python não for declarada, reporte assim mesmo, citando a versão a partir da qual é deprecated).
 - **Severidade:** MEDIUM (suba para CRITICAL quando o uso obsoleto for criptográfico para senhas — nesse caso reporte em AP-06).
@@ -166,7 +183,7 @@ Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para 
 
 ### AP-17 — Callback hell / fluxo assíncrono aninhado
 - **Sinais:** ≥ 3 níveis de callbacks aninhados; contadores manuais (`pending--; if (pending === 0)`) para sincronizar; `const self = this` para escapar de `function`.
-- **Detecção:** `grep -rnE "pending--|Pending--|const self = this" --include=*.js .`; indentação profunda.
+- **Detecção:** `grep -rnE "pending--|Pending--|const self = this" --include='*.js' .`; indentação profunda.
 - **Playbook:** PB-12.
 
 ### AP-18 — Efeitos colaterais acoplados ao fluxo (notificações inline)
@@ -201,5 +218,5 @@ Os comandos `grep` abaixo são **pontos de partida**: sempre leia o trecho para 
 
 ### AP-23 — Condicionais profundamente aninhadas
 - **Sinais:** `if` dentro de `if` dentro de `if` com `else: return False` (arrow code); funções booleanas com `if x: return True else: return False`.
-- **Detecção:** leitura; `grep -rnB1 -A3 "return True$" --include=*.py .`
+- **Detecção:** leitura; `grep -rnB1 -A3 "return True$" --include='*.py' .`
 - **Playbook:** PB-07 (guard clauses / expressão booleana direta).

@@ -1,9 +1,11 @@
-function write(stream, level, message) {
-    stream.write(`${new Date().toISOString()} [${level}] ${message}\n`);
+// Logger mínimo com níveis; nunca recebe dados de cartão, senhas ou chaves.
+function createLogger(output = console) {
+    const write = (level, method) => (message) => output[method](`${new Date().toISOString()} [${level}] ${message}`);
+    return {
+        info: write('INFO', 'info'),
+        warn: write('WARN', 'warn'),
+        error: write('ERROR', 'error'),
+    };
 }
 
-module.exports = {
-    info: (message) => write(process.stdout, 'INFO', message),
-    warn: (message) => write(process.stderr, 'WARN', message),
-    error: (message, err) => write(process.stderr, 'ERROR', err ? `${message}: ${err.stack || err}` : message),
-};
+module.exports = { createLogger };

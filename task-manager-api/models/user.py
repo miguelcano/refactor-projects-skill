@@ -1,19 +1,20 @@
 import hashlib
 import hmac
+import re
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import db
-from models.task import Task
+from database import PersistenceMixin, commit, db
 from utils.clock import utcnow
 
-USER_ROLES = ('user', 'admin', 'manager')
+ROLES = ('user', 'admin', 'manager')
 DEFAULT_ROLE = 'user'
-PASSWORD_MIN_LENGTH = 4
-_LEGACY_MD5_HEX_LENGTH = 32
+MIN_PASSWORD_LENGTH = 4
+# Hashes gravados pela versão anterior (MD5 hexadecimal, sem salt).
+LEGACY_HASH_PATTERN = re.compile(r'^[0-9a-f]{32}$')
 
 
-class User(db.Model):
+class User(PersistenceMixin, db.Model):
     __tablename__ = 'users'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -24,11 +25,7 @@ class User(db.Model):
     active = db.Column(db.Boolean, default=True)
     created_at = db.Column(db.DateTime, default=utcnow)
 
-    tasks = db.relationship('Task', back_populates='user', cascade='save-update, merge, delete',
-                            order_by='Task.id')
-
     def to_dict(self):
-        """Representação pública: nunca inclui o hash de senha."""
         return {
             'id': self.id,
             'name': self.name,
@@ -41,38 +38,34 @@ class User(db.Model):
     def set_password(self, raw_password):
         self.password = generate_password_hash(raw_password)
 
+    def has_legacy_password_hash(self):
+        return bool(self.password) and LEGACY_HASH_PATTERN.match(self.password) is not None
+
     def check_password(self, raw_password):
-        """Valida a senha; hashes MD5 legados são aceitos uma vez e migrados (needs_rehash)."""
-        if self._has_legacy_hash():
-            legacy = hashlib.md5(raw_password.encode()).hexdigest()  # somente para migração
+        if self.has_legacy_password_hash():
+            # Só verifica hashes antigos; o controller regrava com o hash seguro após o login.
+            legacy = hashlib.md5(raw_password.encode(), usedforsecurity=False).hexdigest()
             return hmac.compare_digest(self.password, legacy)
         return check_password_hash(self.password, raw_password)
 
-    def needs_rehash(self):
-        return self._has_legacy_hash()
-
-    def _has_legacy_hash(self):
-        return len(self.password or '') == _LEGACY_MD5_HEX_LENGTH and '$' not in self.password
-
-    # ------------------------------------------------------------ acesso a dados
     @classmethod
-    def get_by_id(cls, user_id):
+    def find(cls, user_id):
         return db.session.get(cls, user_id)
 
     @classmethod
-    def get_by_email(cls, email):
+    def find_by_email(cls, email):
         return db.session.execute(db.select(cls).filter_by(email=email)).scalar_one_or_none()
 
     @classmethod
-    def count(cls):
-        return db.session.scalar(db.select(db.func.count(cls.id)))
+    def list_all(cls):
+        return db.session.execute(db.select(cls).order_by(cls.id)).scalars().all()
 
     @classmethod
-    def list_with_task_stats(cls):
-        """[(user, total_tasks, completed_tasks)] em uma única query."""
-        done = db.func.coalesce(db.func.sum(db.case((Task.status == 'done', 1), else_=0)), 0)
-        query = (db.select(cls, db.func.count(Task.id), done)
-                 .outerjoin(Task, Task.user_id == cls.id)
-                 .group_by(cls.id)
-                 .order_by(cls.id))
-        return db.session.execute(query).all()
+    def count(cls):
+        return db.session.execute(db.select(db.func.count(cls.id))).scalar_one()
+
+    def remove_with_tasks(self, task_model, error_message):
+        """Apaga o usuário e as tasks dele na mesma transação."""
+        task_model.delete_for_user(self.id)
+        db.session.delete(self)
+        commit(error_message)

@@ -1,24 +1,26 @@
 const { PAYMENT_STATUS } = require('../models/paymentModel');
 
-module.exports = ({ reportModel }) => ({
-    async financialReport() {
-        const rows = await reportModel.findCourseEnrollmentPayments();
-        const report = new Map();
-
-        for (const row of rows) {
-            if (!report.has(row.course_id)) {
-                report.set(row.course_id, { course: row.title, revenue: 0, students: [] });
-            }
-            if (row.enrollment_id === null) continue;
-
-            const courseData = report.get(row.course_id);
-            if (row.status === PAYMENT_STATUS.PAID) courseData.revenue += row.amount;
-            courseData.students.push({
-                student: row.student_name ?? 'Unknown',
-                paid: row.amount ?? 0,
-            });
+// Agrupa as linhas (curso × matrícula) no formato do relatório financeiro.
+function buildFinancialReport(rows) {
+    const byCourse = new Map();
+    for (const row of rows) {
+        if (!byCourse.has(row.course_id)) {
+            byCourse.set(row.course_id, { course: row.title, revenue: 0, students: [] });
         }
+        if (row.enrollment_id === null) continue;
+        const courseData = byCourse.get(row.course_id);
+        if (row.status === PAYMENT_STATUS.PAID) courseData.revenue += row.amount;
+        courseData.students.push({ student: row.student ?? 'Unknown', paid: row.amount ?? 0 });
+    }
+    return [...byCourse.values()];
+}
 
-        return [...report.values()];
-    },
-});
+function createReportController({ reportModel }) {
+    return {
+        async financialReport() {
+            return buildFinancialReport(await reportModel.courseEnrollments());
+        },
+    };
+}
+
+module.exports = { createReportController, buildFinancialReport };

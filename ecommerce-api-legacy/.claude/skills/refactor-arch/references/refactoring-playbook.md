@@ -12,7 +12,7 @@ Cada padrão (PB-xx) resolve um ou mais anti-patterns do catálogo (AP-xx). Os e
 | PB-06 Eliminar N+1 | AP-12 |
 | PB-07 Validação e serialização únicas, constantes nomeadas | AP-13, AP-14, AP-19, AP-20, AP-21, AP-23 |
 | PB-08 Error handler centralizado + logger | AP-15, AP-22 |
-| PB-09 Proteger/neutralizar endpoints perigosos | AP-04, AP-11 |
+| PB-09 Guard de autenticação em rotas sensíveis e neutralização de endpoints perigosos | AP-04, AP-24 |
 | PB-10 Hash de senha seguro e respostas sem dados sensíveis | AP-05, AP-06 |
 | PB-11 Transações e integridade referencial | AP-10 |
 | PB-12 Modernizar APIs deprecated e callbacks | AP-16, AP-17 |
@@ -352,17 +352,30 @@ Substitua `print`/`console.log` por `logging`/um logger simples; nunca logue seg
 
 ---
 
-## PB-09 — Proteger ou neutralizar endpoints perigosos
+## PB-09 — Guard de autenticação em rotas sensíveis e neutralização de endpoints perigosos
 
-Endpoints que executam SQL/código arbitrário ou apagam o banco **não podem continuar abertos**. Mantenha a rota (contrato), mas exija um token administrativo configurado por ambiente; sem token configurado, o endpoint fica desabilitado.
+Aplica-se a **toda** rota listada em `Routes:` nos findings AP-04 e AP-24. Não há exceção para rotas "só de leitura" (relatórios, listagens): se a Fase 2 apontou a falta de autenticação, a Fase 3 protege a rota. Rotas não listadas ficam inalteradas.
 
-**Antes**
+Regras do guard:
+1. Token administrativo em variável de ambiente (`ADMIN_TOKEN`), lido pelo módulo de config; o cliente envia o header `X-Admin-Token`.
+2. **Fechado por padrão**: `ADMIN_TOKEN` não configurado → 403 (rota desabilitada); header ausente ou diferente → 401.
+3. Comparação em tempo constante (`hmac.compare_digest`; `crypto.timingSafeEqual` após checar o tamanho).
+4. Aplicado **na definição de cada rota** (decorator/middleware da rota), não em filtro global por lista de caminhos.
+5. Erros no formato de erro que a API já usa, via error handler central.
+6. Se o projeto já tem autenticação funcional, use-a com checagem de papel em vez do token.
+7. Documente `ADMIN_TOKEN` e o header no `.env.example` e no README do projeto; liste cada rota em "Protected routes" e em "Intentional behavior changes" no resumo da Fase 3.
+
+**Antes** (Flask)
 ```python
 @app.route("/admin/query", methods=["POST"])
 def executar_query():
     cursor.execute(request.get_json().get("sql"))
+
+@app.route("/relatorios/vendas")
+def relatorio_vendas():
+    return jsonify(controllers.relatorio_vendas())
 ```
-**Depois**
+**Depois** (Flask)
 ```python
 # src/middlewares/auth.py
 def require_admin_token(view):
@@ -371,18 +384,51 @@ def require_admin_token(view):
         expected = current_app.config.get("ADMIN_TOKEN")
         provided = request.headers.get("X-Admin-Token", "")
         if not expected:
-            raise ForbiddenError("Endpoint administrativo desabilitado (defina ADMIN_TOKEN)")
+            raise ForbiddenError("Rota administrativa desabilitada (defina ADMIN_TOKEN)")
         if not hmac.compare_digest(provided, expected):
-            raise UnauthorizedError("Token administrativo inválido")
+            raise UnauthorizedError("Token administrativo ausente ou inválido")
         return view(*args, **kwargs)
     return wrapper
 
+# src/views/admin_routes.py
 @bp.post("/admin/query")
 @require_admin_token
 def executar_query():
     ...  # além do token: aceitar apenas SELECT (somente leitura)
+
+# src/views/relatorio_routes.py
+@bp.get("/relatorios/vendas")
+@require_admin_token
+def relatorio_vendas():
+    return jsonify(relatorio_controller.vendas())
 ```
-Registre como *mudança intencional* no resumo da Fase 3. Para endpoints administrativos não destrutivos (ex.: relatórios), reporte a falta de autenticação mas **não** altere o comportamento sem pedido do usuário — o contrato HTTP tem prioridade.
+
+**Antes** (Express)
+```javascript
+app.get('/api/admin/financial-report', (req, res) => { /* ... */ });
+app.delete('/api/users/:id', (req, res) => { /* ... */ });
+```
+**Depois** (Express)
+```javascript
+// src/middlewares/requireAdminToken.js
+function requireAdminToken(config) {
+  return (req, res, next) => {
+    const expected = config.adminToken;
+    if (!expected) return next(new ForbiddenError('Rota administrativa desabilitada (defina ADMIN_TOKEN)'));
+    const provided = Buffer.from(req.get('X-Admin-Token') || '');
+    const valid = provided.length === Buffer.byteLength(expected)
+      && crypto.timingSafeEqual(provided, Buffer.from(expected));
+    return valid ? next() : next(new UnauthorizedError('Token administrativo ausente ou inválido'));
+  };
+}
+
+// src/routes/adminRoutes.js
+const adminOnly = requireAdminToken(config);
+router.get('/api/admin/financial-report', adminOnly, adminController.financialReport);
+router.delete('/api/users/:id', adminOnly, userController.remove);
+```
+
+**Campo privilegiado no payload** (`role` na criação de usuário): a rota listada recebe o guard; além disso, o controller aceita `role` apenas de uma lista de valores válidos, para que nem um administrador grave papéis inexistentes.
 
 ---
 

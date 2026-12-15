@@ -5,13 +5,12 @@ const KEY_LENGTH = 64;
 
 function hash(password) {
     const salt = crypto.randomBytes(SALT_BYTES).toString('hex');
-    const key = crypto.scryptSync(password, salt, KEY_LENGTH).toString('hex');
-    return `${salt}:${key}`;
+    return `${salt}:${crypto.scryptSync(password, salt, KEY_LENGTH).toString('hex')}`;
 }
 
 function verify(password, stored) {
-    const [salt, key] = String(stored || '').split(':');
-    if (!salt || !key) return false;
+    if (!stored) return false;
+    const [salt, key] = stored.split(':');
     const expected = Buffer.from(key, 'hex');
     const actual = crypto.scryptSync(password, salt, KEY_LENGTH);
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);

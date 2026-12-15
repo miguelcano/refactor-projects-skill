@@ -1,7 +1,8 @@
+"""Casos de uso de produtos."""
 import logging
 
-from src.errors import ConflictError, NotFoundError
-from src.validators import validar_filtro_preco, validar_produto
+from src.errors import NotFoundError
+from src.validators import parse_preco, validar_produto
 
 logger = logging.getLogger(__name__)
 
@@ -12,19 +13,17 @@ class ProdutoController:
 
     def listar(self):
         produtos = self.produtos.listar()
-        logger.debug("Listando %d produtos", len(produtos))
+        logger.info("Listando %d produtos", len(produtos))
         return produtos
 
-    def buscar(self, produto_id):
+    def buscar_por_id(self, produto_id):
         produto = self.produtos.buscar_por_id(produto_id)
-        if not produto:
-            raise NotFoundError("Produto não encontrado", include_sucesso=True)
+        if produto is None:
+            raise NotFoundError("Produto não encontrado", with_sucesso=True)
         return produto
 
-    def pesquisar(self, termo, categoria, preco_min, preco_max):
-        return self.produtos.buscar(
-            termo or "", categoria or None, validar_filtro_preco(preco_min), validar_filtro_preco(preco_max)
-        )
+    def buscar(self, termo, categoria, preco_min, preco_max):
+        return self.produtos.buscar(termo or "", categoria or None, parse_preco(preco_min), parse_preco(preco_max))
 
     def criar(self, dados):
         produto = validar_produto(dados)
@@ -33,15 +32,13 @@ class ProdutoController:
         return produto_id
 
     def atualizar(self, produto_id, dados):
-        if not self.produtos.buscar_por_id(produto_id):
+        if self.produtos.buscar_por_id(produto_id) is None:
             raise NotFoundError("Produto não encontrado")
         produto = validar_produto(dados)
         self.produtos.atualizar(produto_id, **produto)
 
     def deletar(self, produto_id):
-        if not self.produtos.buscar_por_id(produto_id):
+        if self.produtos.buscar_por_id(produto_id) is None:
             raise NotFoundError("Produto não encontrado")
-        if self.produtos.possui_itens_pedido(produto_id):
-            raise ConflictError("Produto possui pedidos vinculados e não pode ser removido", include_sucesso=True)
         self.produtos.deletar(produto_id)
         logger.info("Produto %s deletado", produto_id)

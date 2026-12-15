@@ -1,51 +1,58 @@
-"""Entry point e composition root: monta config, banco, serviços, controllers, rotas e error handlers."""
+"""Composition root: monta configuração, banco, controllers, rotas e middlewares."""
 import logging
 
+from dotenv import load_dotenv
 from flask import Flask
 from flask_cors import CORS
 
 from config import Settings
-from controllers.category_controller import CategoryController
-from controllers.report_controller import ReportController
-from controllers.task_controller import TaskController
-from controllers.user_controller import UserController
+from controllers import CategoryController, ReportController, TaskController, UserController
 from database import db
-from middlewares.error_handler import register_error_handlers
+from middlewares import register_error_handlers
+from models import Category, Task, User
 from routes.category_routes import create_category_blueprint
 from routes.health_routes import create_health_blueprint
 from routes.report_routes import create_report_blueprint
 from routes.task_routes import create_task_blueprint
 from routes.user_routes import create_user_blueprint
-from services.notification_service import NotificationService
 from services.token_service import TokenService
 
+logger = logging.getLogger(__name__)
 
-def create_app(settings=Settings):
+
+def create_app(settings):
+    logging.basicConfig(level=settings.log_level, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
+    if settings.secret_key_generated:
+        logger.warning('SECRET_KEY não definida; usando chave efêmera de desenvolvimento')
+    if not settings.admin_token:
+        logger.warning('ADMIN_TOKEN não definido; rotas administrativas responderão 403')
+
     app = Flask(__name__)
-    app.config.from_object(settings)
-    logging.basicConfig(level=app.config['LOG_LEVEL'],
-                        format='%(asctime)s %(levelname)s %(name)s: %(message)s')
-
-    CORS(app, origins=app.config['CORS_ORIGINS'])
+    app.config.update(
+        SQLALCHEMY_DATABASE_URI=settings.database_url,
+        SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        SECRET_KEY=settings.secret_key,
+        ADMIN_TOKEN=settings.admin_token,
+    )
+    CORS(app, origins=list(settings.cors_origins))
     db.init_app(app)
 
-    notifier = NotificationService.from_config(app.config)
-    tokens = TokenService(app.config['SECRET_KEY'], app.config['TOKEN_MAX_AGE_SECONDS'])
-
+    token_service = TokenService(settings.secret_key)
     app.register_blueprint(create_health_blueprint())
-    app.register_blueprint(create_task_blueprint(TaskController(notifier)))
-    app.register_blueprint(create_user_blueprint(UserController(tokens)))
-    app.register_blueprint(create_category_blueprint(CategoryController()))
-    app.register_blueprint(create_report_blueprint(ReportController()))
+    app.register_blueprint(create_task_blueprint(TaskController(Task, User, Category)))
+    app.register_blueprint(create_user_blueprint(UserController(User, Task, token_service)))
+    app.register_blueprint(create_report_blueprint(ReportController(Task, User, Category)))
+    app.register_blueprint(create_category_blueprint(CategoryController(Category, Task)))
     register_error_handlers(app)
 
     with app.app_context():
-        import models  # noqa: F401  (registra as tabelas no metadata)
         db.create_all()
-
     return app
 
 
+load_dotenv()
+settings = Settings.from_env()
+app = create_app(settings)
+
 if __name__ == '__main__':
-    application = create_app()
-    application.run(host=Settings.HOST, port=Settings.PORT, debug=Settings.DEBUG)
+    app.run(host=settings.host, port=settings.port, debug=settings.debug)

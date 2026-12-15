@@ -4,13 +4,13 @@
 class AppError(Exception):
     status_code = 400
 
-    def __init__(self, message, status_code=None, include_sucesso=False):
+    def __init__(self, message, status_code=None, with_sucesso=False):
         super().__init__(message)
         self.message = message
-        if status_code:
+        if status_code is not None:
             self.status_code = status_code
-        # Algumas rotas originais devolvem "sucesso": false junto com "erro"; preserva o contrato.
-        self.include_sucesso = include_sucesso
+        # algumas respostas originais trazem "sucesso": false junto do erro
+        self.with_sucesso = with_sucesso
 
 
 class ValidationError(AppError):
@@ -27,7 +27,3 @@ class ForbiddenError(AppError):
 
 class NotFoundError(AppError):
     status_code = 404
-
-
-class ConflictError(AppError):
-    status_code = 409

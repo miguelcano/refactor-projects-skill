@@ -1,48 +1,46 @@
 const sqlite3 = require('sqlite3');
+const { promisify } = require('util');
 
-// Expõe a API callback do sqlite3 como Promises e serializa transações
-// (a conexão é única, então duas transações não podem se intercalar).
+// Envolve a API só-callback do sqlite3 em Promises.
 function wrap(raw) {
-    let transactionQueue = Promise.resolve();
-
     const db = {
-        get: (sql, params = []) => new Promise((resolve, reject) =>
-            raw.get(sql, params, (err, row) => (err ? reject(err) : resolve(row)))),
-        all: (sql, params = []) => new Promise((resolve, reject) =>
-            raw.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)))),
-        run: (sql, params = []) => new Promise((resolve, reject) =>
+        get: promisify(raw.get.bind(raw)),
+        all: promisify(raw.all.bind(raw)),
+        exec: promisify(raw.exec.bind(raw)),
+        run: (sql, params = []) => new Promise((resolve, reject) => {
             raw.run(sql, params, function onRun(err) {
                 if (err) return reject(err);
-                resolve({ lastID: this.lastID, changes: this.changes });
-            })),
-        exec: (sql) => new Promise((resolve, reject) =>
-            raw.exec(sql, (err) => (err ? reject(err) : resolve()))),
-        close: () => new Promise((resolve, reject) =>
-            raw.close((err) => (err ? reject(err) : resolve()))),
+                return resolve({ lastID: this.lastID, changes: this.changes });
+            });
+        }),
+        close: promisify(raw.close.bind(raw)),
     };
 
+    // A conexão é única: transações são enfileiradas para que um BEGIN nunca
+    // comece enquanto outra transação ainda está aberta.
+    let queue = Promise.resolve();
     db.transaction = (work) => {
-        const result = transactionQueue.then(async () => {
-            await db.exec('BEGIN');
+        const result = queue.then(async () => {
+            await db.run('BEGIN');
             try {
                 const value = await work(db);
-                await db.exec('COMMIT');
+                await db.run('COMMIT');
                 return value;
             } catch (err) {
-                await db.exec('ROLLBACK');
+                await db.run('ROLLBACK').catch(() => {});
                 throw err;
             }
         });
-        transactionQueue = result.catch(() => {});
+        queue = result.catch(() => {});
         return result;
     };
 
     return db;
 }
 
-function openDatabase(path) {
+function openDatabase(dbPath) {
     return new Promise((resolve, reject) => {
-        const raw = new sqlite3.Database(path, (err) => (err ? reject(err) : resolve(wrap(raw))));
+        const raw = new sqlite3.Database(dbPath, (err) => (err ? reject(err) : resolve(wrap(raw))));
     });
 }
 

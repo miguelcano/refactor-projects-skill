@@ -1,34 +1,58 @@
 # code-smells-project
 
-API de E-commerce em Python/Flask usada como entrada do desafio `refactor-arch`.
+API de E-commerce em Python/Flask usada como entrada do desafio `refactor-arch`, refatorada para MVC.
 
 ## Como rodar
 
 ```bash
 pip install -r requirements.txt
-python app.py
+ADMIN_TOKEN=troque-este-token python app.py
 ```
 
-A aplicação sobe em `http://localhost:5000`. O banco SQLite (`loja.db`) é criado automaticamente no primeiro boot, já com produtos e usuários de exemplo.
+A aplicação sobe em `http://127.0.0.1:5000`. O banco SQLite (`loja.db`) é criado automaticamente no primeiro boot, já com produtos e usuários de exemplo (senhas gravadas como hash; senhas legadas em texto puro de um `loja.db` antigo são convertidas no boot).
 
 ## Configuração
 
-A configuração vem de variáveis de ambiente (veja `.env.example`). Sem nenhuma variável, a aplicação sobe em `127.0.0.1:5000` com debug desligado.
+Todas as opções vêm de variáveis de ambiente (veja `.env.example`): `SECRET_KEY`, `ADMIN_TOKEN`, `APP_HOST`, `PORT`, `FLASK_DEBUG`, `DATABASE_PATH`, `CORS_ORIGINS`. Os defaults permitem subir sem nenhuma variável, mas com as rotas protegidas desabilitadas.
 
-- `SEED_ADMIN_PASSWORD`: senha do `admin@loja.com` criada no primeiro boot. Sem ela, o admin recebe uma senha aleatória que não é divulgada.
-- `ADMIN_TOKEN`: habilita `/admin/query` (somente `SELECT`) e `/admin/reset-db`, que passam a exigir o header `X-Admin-Token`. Sem ele, esses endpoints respondem 403.
+## Rotas protegidas
+
+As rotas abaixo exigem o header `X-Admin-Token` com o valor de `ADMIN_TOKEN`:
+
+| Método | Rota |
+|---|---|
+| POST | `/admin/reset-db` |
+| POST | `/admin/query` (somente `SELECT`, em conexão somente leitura) |
+| GET | `/usuarios` |
+| GET | `/usuarios/<id>` |
+| GET | `/pedidos` |
+| GET | `/pedidos/usuario/<usuario_id>` |
+| PUT | `/pedidos/<pedido_id>/status` |
+| GET | `/relatorios/vendas` |
+| POST | `/produtos` |
+| PUT | `/produtos/<id>` |
+| DELETE | `/produtos/<id>` |
+
+- Sem `ADMIN_TOKEN` configurado no servidor → `403`.
+- Header ausente ou com valor errado → `401`.
+
+```bash
+curl -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:5000/relatorios/vendas
+```
 
 ## Estrutura
 
 ```
-app.py              # entry point (python app.py)
-src/app.py          # composition root (create_app)
-src/config/         # settings lidos do ambiente
-src/database.py     # conexão por request, schema e seed
-src/models/         # persistência (SQL parametrizado)
-src/controllers/    # casos de uso e regras de negócio
-src/views/          # blueprints: rotas + serialização JSON
-src/services/       # notificações
-src/middlewares/    # error handler central e guard de admin
-src/validators.py   # validação de entrada e constantes de domínio
+app.py                  # entry point (python app.py)
+src/
+├── app.py              # composition root: create_app()
+├── config/settings.py  # variáveis de ambiente
+├── database.py         # conexão por requisição, schema, seed
+├── errors.py           # erros de domínio
+├── validators.py       # validação e constantes de domínio
+├── models/             # acesso a dados (SQL parametrizado)
+├── controllers/        # casos de uso e regras de negócio
+├── views/              # blueprints: rotas + serialização
+├── services/           # notificações
+└── middlewares/        # guard de token e error handler
 ```
